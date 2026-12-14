@@ -52,7 +52,7 @@ export function createInitialMessages(agentName: string): ChatMessage[] {
     {
       id: 'msg-welcome',
       role: 'assistant',
-      text: `哈囉！我是你們兩人的專屬小助理「${agentName}」🐶✨\n\n隨時都可以問我問題、記下想吃的店，或是直接說：\n• 「1 分鐘後提醒我喝水」\n• 「明天早上 8 點提醒男朋友帶傘」\n• 「記住我們想去吃抹茶舒芙蕾」`,
+      text: `哈囉！我是你們兩人的專屬小助理「${agentName}」\n\n隨時都可以問我問題、記下想吃的店，或是直接說：\n• 「1 分鐘後提醒我喝水」\n• 「明天早上 8 點提醒男朋友帶傘」\n• 「傳愛你給男朋友」`,
       timestamp: Date.now(),
     },
   ];

@@ -40,7 +40,7 @@ class ReminderAlertActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_reminder_alert)
 
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "🐶 帕恰恰提醒你！"
+        val title = intent.getStringExtra(EXTRA_TITLE) ?: "帕恰恰提醒你"
         val body = intent.getStringExtra(EXTRA_BODY) ?: "時間到囉！"
 
         val palette = OverlayPrefs.getPalette(this)

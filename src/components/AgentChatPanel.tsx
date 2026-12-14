@@ -71,20 +71,20 @@ const DEFAULT_CATEGORIES: MemoryCategoryDef[] = [
 ];
 
 const REMINDER_PRESET_OPTIONS = [
-  { value: 'rel_1', label: '⏱️ 1 分鐘後' },
-  { value: 'rel_5', label: '⏱️ 5 分鐘後' },
-  { value: 'rel_10', label: '⏱️ 10 分鐘後' },
-  { value: 'rel_15', label: '⏱️ 15 分鐘後' },
-  { value: 'rel_30', label: '⏱️ 30 分鐘後' },
-  { value: 'rel_60', label: '⏱️ 1 小時後' },
-  { value: 'rel_120', label: '⏱️ 2 小時後' },
-  { value: 'rel_180', label: '⏱️ 3 小時後' },
-  { value: 'tonight20', label: '🌙 今晚 20:00' },
-  { value: 'tonight22', label: '🌙 今晚 22:00' },
-  { value: 'tomorrow08', label: '☀️ 明天早上 08:00' },
-  { value: 'tomorrow12', label: '☀️ 明天中午 12:00' },
-  { value: 'tomorrow20', label: '🌙 明天晚上 20:00' },
-  { value: 'custom', label: '📅 手動指定日期時間...' },
+  { value: 'rel_1', label: '1 分鐘後' },
+  { value: 'rel_5', label: '5 分鐘後' },
+  { value: 'rel_10', label: '10 分鐘後' },
+  { value: 'rel_15', label: '15 分鐘後' },
+  { value: 'rel_30', label: '30 分鐘後' },
+  { value: 'rel_60', label: '1 小時後' },
+  { value: 'rel_120', label: '2 小時後' },
+  { value: 'rel_180', label: '3 小時後' },
+  { value: 'tonight20', label: '今晚 20:00' },
+  { value: 'tonight22', label: '今晚 22:00' },
+  { value: 'tomorrow08', label: '明天早上 08:00' },
+  { value: 'tomorrow12', label: '明天中午 12:00' },
+  { value: 'tomorrow20', label: '明天晚上 20:00' },
+  { value: 'custom', label: '手動指定日期時間...' },
 ];
 
 function formatFullDateTime(ts: number): string {
@@ -408,19 +408,19 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             mood={mood}
             defaultPose={soul.defaultPose}
             theme={soul.theme}
-            height={isBottom ? 148 : 112}
-            compact={!isBottom}
+            height={isBottom ? 96 : 84}
+            compact={true}
             onPoke={onPokePochacco}
           />
-          <div className="pochacco-mood-caption">
-            {mood === 'thinking'
-              ? `${soul.agentName} 正在幫你想辦法...`
-              : mood === 'reminding'
-              ? '🔔 叮咚！有重要提醒時間到囉！'
-              : mood === 'happy'
-              ? `✨ ${soul.catchphrase}`
-              : `點一下${soul.agentName}可以互動喔`}
-          </div>
+          {mood !== 'idle' && (
+            <div className="pochacco-side-bubble">
+              {mood === 'thinking'
+                ? '正在幫你想辦法...'
+                : mood === 'reminding'
+                ? '有提醒時間到囉！'
+                : soul.catchphrase || '汪！'}
+            </div>
+          )}
         </div>
 
         {/* Navigation Tabs */}
@@ -506,7 +506,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                         <Sparkles size={14} />
                         <span>
                           {msg.action.type === 'send_ping'
-                            ? '帕恰恰隔空傳情 💌'
+                            ? '帕恰恰隔空傳情'
                             : msg.action.type === 'create_reminder'
                             ? '帕恰恰確認卡片 · 設定提醒'
                             : '帕恰恰確認卡片 · 存入記憶'}
@@ -565,7 +565,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                         </div>
                       ) : (
                         <div className="sentinel-done-label">
-                          {msg.action.status === 'confirmed' ? '✅ 已確認並執行！' : '已取消操作'}
+                          {msg.action.status === 'confirmed' ? '已確認並執行' : '已取消操作'}
                         </div>
                       )}
                     </div>
@@ -665,12 +665,12 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                     ? [
                         { value: 'me', label: '👩 給我' },
                         { value: 'partner', label: `🧑 給${otherPlainName}` },
-                        { value: 'both', label: '💕 給兩個人' },
+                        { value: 'both', label: '給兩個人' },
                       ]
                     : [
                         { value: 'partner', label: '🧑 給我' },
                         { value: 'me', label: `👩 給${otherPlainName}` },
-                        { value: 'both', label: '💕 給兩個人' },
+                        { value: 'both', label: '給兩個人' },
                       ]
                 }
                 onChange={(v) => setRemTarget(v as ReminderTarget)}

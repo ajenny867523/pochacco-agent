@@ -831,6 +831,7 @@ class PochaccoOverlayService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val notifId = (System.currentTimeMillis() % 100000).toInt()
         val notif = NotificationCompat.Builder(this, CHANNEL_REMINDER)
             .setSmallIcon(R.drawable.ic_launcher_pochacco)
             .setContentTitle(title)
@@ -841,11 +842,19 @@ class PochaccoOverlayService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
+            .setTimeoutAfter(3000L)
             .setContentIntent(fullScreenPI)
             .setFullScreenIntent(fullScreenPI, true)
             .build()
 
-        nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
+        nm.notify(notifId, notif)
+        // Belt-and-suspenders auto-dismiss after 3.2s so Samsung notification bar stays clean!
+        mainHandler.postDelayed({
+            try {
+                nm.cancel(notifId)
+            } catch (_: Exception) {
+            }
+        }, 3200L)
 
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager

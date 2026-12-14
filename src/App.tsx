@@ -252,16 +252,20 @@ export function App() {
           for (const ping of incoming) {
             markPingSeen(ping.id);
             const senderDisplay = personLabelForViewer(ping.from, me, curSoul);
-            const title = `💕 ${senderDisplay} 託${curSoul.agentName}對你說`;
+            const title = `${senderDisplay} 託${curSoul.agentName}對你說`;
             sendPochaccoNotification(title, ping.text);
-            setAlertBanner({ title, body: ping.text });
+            // Only show in-app dark toast on pure web browser (APK already shows native popup + 3s system notification!)
+            if (!window.PochaccoAndroid) {
+              setAlertBanner({ title, body: ping.text });
+              window.setTimeout(() => setAlertBanner(null), 3000);
+            }
             setTemporaryMood('reminding', 5500);
             setMessages((prev) => [
               ...prev,
               {
                 id: `ping-msg-${ping.id}`,
                 role: 'assistant',
-                text: `💌 ${senderDisplay} 剛剛託我傳話給你：\n「${ping.text}」💕`,
+                text: `${senderDisplay} 剛剛託我傳話給你：「${ping.text}」`,
                 timestamp: ping.createdAt,
               },
             ]);
@@ -299,10 +303,13 @@ export function App() {
           dueList.forEach((item) => {
             localNotifiedRemIds.current.add(item.id);
             const who = targetLabelForViewer(item.target, curPerson, curSoul);
-            const title = `🐶 ${curSoul.agentName}提醒（給 ${who}）`;
+            const title = `${curSoul.agentName}提醒（給 ${who}）`;
             const body = item.title;
             sendPochaccoNotification(title, body);
-            setAlertBanner({ title, body });
+            if (!window.PochaccoAndroid) {
+              setAlertBanner({ title, body });
+              window.setTimeout(() => setAlertBanner(null), 3000);
+            }
             setTemporaryMood('reminding', 5500);
           });
           try {
@@ -430,16 +437,16 @@ export function App() {
     const sent = await sendCouplePingToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, ping);
     if (sent) {
       setAlertBanner({
-        title: '💌 傳情已送出！',
-        body: `「${ping.text}」正在飛往 ${targetLabelForViewer(ping.to, activePerson, soul)} 的手機囉～`,
+        title: '傳情已送出',
+        body: `「${ping.text}」已送往 ${targetLabelForViewer(ping.to, activePerson, soul)} 的手機`,
       });
-      window.setTimeout(() => setAlertBanner(null), 3500);
+      window.setTimeout(() => setAlertBanner(null), 2600);
     } else {
       setAlertBanner({
-        title: '⚠️ 傳送失敗',
-        body: '請檢查網路或到設定測試 Firebase 連線喔！',
+        title: '傳送失敗',
+        body: '請檢查網路或到設定測試 Firebase 連線',
       });
-      window.setTimeout(() => setAlertBanner(null), 3500);
+      window.setTimeout(() => setAlertBanner(null), 3000);
     }
     setTemporaryMood('happy', 2600);
     return sent;
@@ -758,7 +765,7 @@ export function App() {
             onChangePerson={setActivePerson}
             onUpdateSoul={handleUpdateSoul}
             onSendTestPing={() =>
-              sendPingNow(activePerson === 'me' ? 'partner' : 'me', '愛你！💕')
+              sendPingNow(activePerson === 'me' ? 'partner' : 'me', '愛你')
             }
             onRequestNotify={handleRequestNotify}
             onClearChat={handleClearChat}
@@ -1022,7 +1029,7 @@ export function App() {
           onChangePerson={setActivePerson}
           onUpdateSoul={handleUpdateSoul}
           onSendTestPing={() =>
-            sendPingNow(activePerson === 'me' ? 'partner' : 'me', '愛你！💕')
+            sendPingNow(activePerson === 'me' ? 'partner' : 'me', '愛你')
           }
           onRequestNotify={handleRequestNotify}
           onClearChat={handleClearChat}

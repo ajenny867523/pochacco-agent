@@ -143,7 +143,7 @@ export function targetLabelForViewer(
   viewer: PersonId,
   soul: SoulConfig
 ): string {
-  if (target === 'both') return '💕 兩個人';
+  if (target === 'both') return '兩個人';
   return personLabelForViewer(target, viewer, soul);
 }
 
@@ -464,7 +464,7 @@ function tonePrefix(soul: SoulConfig, activePerson: PersonId): { greet: string; 
     return { greet: `${name}～`, end: ` ${soul.catchphrase || '汪！'}` };
   }
   if (soul.tone === 'gentle') {
-    return { greet: `${name}，`, end: ' 我都會幫你記著喔 💛' };
+    return { greet: `${name}，`, end: ' 我都會幫你記著喔' };
   }
   return { greet: `${name}：`, end: '' };
 }
@@ -681,7 +681,7 @@ export async function askPochacco(params: {
         ? `按下確認後，1 秒內「${who}」的手機正中間就會跳出大隻帕恰恰傳情喔！`
         : `（提醒：請先到右上角「設定」填好免費 Firebase 兩人房間網址，對方手機就能即時跳出大帕恰恰囉！）`;
     return {
-      text: `${fastGreet}好甜喔💕！要我幫你把「${pingDraft.text}」隔空傳給「${who}」嗎？${syncHint}${fastEnd}`,
+      text: `${fastGreet}要我幫你把「${pingDraft.text}」隔空傳給「${who}」嗎？${syncHint}${fastEnd}`,
       action: localAction,
       tokensUsed: 0,
       usedRealApi: false,
@@ -774,7 +774,7 @@ export async function askPochacco(params: {
     } catch (err) {
       const message = err instanceof Error ? err.message : '連線失敗';
       const friendly = /high demand|503|overloaded/i.test(message)
-        ? 'Google 伺服器剛剛好多人同時連線，等 3 秒再傳一次就可以了喔！🐶'
+        ? 'Google 伺服器剛剛好多人同時連線，等 3 秒再傳一次就可以了喔！'
         : /quota|rate-limit|429/i.test(message)
         ? '目前的 Gemini 模型觸發了每分鐘／每日免費限額，等 1 分鐘再試，或到設定按「讀取可用模型」切換別的模型喔！'
         : `連線 Gemini API 時遇到小狀況（${message}）。請到右上角「設定」點「測試連線」檢查喔！`;

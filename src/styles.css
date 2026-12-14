@@ -626,17 +626,17 @@ select {
 
 .agent-header {
   background: linear-gradient(180deg, var(--accent-soft) 0%, var(--panel-bg) 100%);
-  padding: 8px 14px 10px;
+  padding: 5px 12px 7px;
   border-bottom: 1px solid var(--line);
   flex-shrink: 0;
 }
 
 .sheet-grabber {
-  width: 42px;
-  height: 5px;
+  width: 36px;
+  height: 4px;
   border-radius: 999px;
-  background: rgba(42, 40, 41, 0.18);
-  margin: 2px auto 8px;
+  background: rgba(42, 40, 41, 0.16);
+  margin: 1px auto 4px;
   cursor: pointer;
 }
 
@@ -753,13 +753,14 @@ select {
   cursor: pointer;
 }
 
-/* 3D Pochacco Hero Stage */
+/* 3D Pochacco Hero Stage (compact & raised so chat area is spacious!) */
 .pochacco-hero-band {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-top: 2px;
+  margin-top: -4px;
+  margin-bottom: -2px;
 }
 
 .pochacco-stage-wrap {
@@ -783,21 +784,29 @@ select {
 }
 
 .pochacco-fallback-img {
-  width: 90px;
-  height: 90px;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
   object-fit: cover;
 }
 
-.pochacco-mood-caption {
-  margin-top: -6px;
-  margin-bottom: 6px;
+.pochacco-side-bubble {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 132px;
+  padding: 5px 10px;
+  border-radius: 14px;
+  border-bottom-left-radius: 4px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--shadow-sm);
   font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.78);
-  padding: 2px 10px;
-  border-radius: 999px;
+  font-weight: 700;
+  color: var(--accent-deep);
+  pointer-events: none;
+  animation: popScale 0.2s ease;
 }
 
 /* Tabs */
@@ -805,7 +814,7 @@ select {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 .agent-tabs button {
@@ -813,8 +822,8 @@ select {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 7px 8px;
-  border-radius: 12px;
+  padding: 5px 8px;
+  border-radius: 11px;
   border: 1px solid transparent;
   background: rgba(42, 40, 41, 0.04);
   color: var(--muted);

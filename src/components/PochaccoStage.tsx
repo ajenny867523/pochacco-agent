@@ -90,9 +90,9 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
     const width = container.clientWidth || 240;
     const h = container.clientHeight || height;
 
-    const camera = new THREE.PerspectiveCamera(34, width / h, 0.1, 40);
-    camera.position.set(0, compact ? 1.15 : 1.25, compact ? 4.4 : 4.1);
-    camera.lookAt(0, 0.92, 0);
+    const camera = new THREE.PerspectiveCamera(32, width / h, 0.1, 40);
+    camera.position.set(0, compact ? 1.05 : 1.08, compact ? 3.95 : 3.72);
+    camera.lookAt(0, 0.84, 0);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,

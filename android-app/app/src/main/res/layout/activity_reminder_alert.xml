@@ -33,7 +33,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:gravity="center"
-            android:text="🐶 帕恰恰提醒你！"
+            android:text="帕恰恰提醒你"
             android:textColor="@color/pochacco_coral_dark"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -56,7 +56,7 @@
             android:layout_height="48dp"
             android:layout_marginTop="20dp"
             android:backgroundTint="@color/pochacco_coral"
-            android:text="我知道了 ✅"
+            android:text="我知道了"
             android:textColor="@color/white"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -67,7 +67,7 @@
             android:layout_height="44dp"
             android:layout_marginTop="8dp"
             android:backgroundTint="@color/pochacco_soft"
-            android:text="打開跟帕恰恰說 💬"
+            android:text="打開跟帕恰恰說"
             android:textColor="@color/pochacco_coral_dark"
             android:textSize="14sp"
             android:textStyle="bold" />
