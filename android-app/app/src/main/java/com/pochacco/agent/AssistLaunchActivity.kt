@@ -9,14 +9,32 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
 /**
- * Zero-flash transparent Assistant Activity triggered by long-pressing Samsung's Side/Power key
- * (or bottom-corner assistant swipe). Immediately summons the Muse-style bottom Pochacco bar
- * without leaving the current app or interrupting music playback.
+ * Zero-flash transparent Activity with two roles:
+ * 1. Default Assistant entry triggered by long-pressing Samsung's Side/Power key
+ *    -> summons the Muse-style bottom Pochacco bar without leaving the current app.
+ * 2. Silent Android 14/15 microphone FGS promoter when the overlay service started from boot
+ *    or before mic permission was granted -> ensures SpeechRecognizer never receives silent audio.
  */
 class AssistLaunchActivity : AppCompatActivity() {
 
+    companion object {
+        const val EXTRA_PROMOTE_MIC = "promote_mic_fgs"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (intent?.getBooleanExtra(EXTRA_PROMOTE_MIC, false) == true) {
+            val svc = Intent(this, PochaccoOverlayService::class.java).apply {
+                action = PochaccoOverlayService.ACTION_PROMOTE_MIC_AND_DICTATE
+            }
+            try {
+                ContextCompat.startForegroundService(this, svc)
+            } catch (_: Exception) {
+            }
+            finishNoAnim()
+            return
+        }
 
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "請先開啟懸浮權限，才能長按開機鍵叫出帕恰恰喔！", Toast.LENGTH_LONG).show()

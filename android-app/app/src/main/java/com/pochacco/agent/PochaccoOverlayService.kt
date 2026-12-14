@@ -69,6 +69,7 @@ class PochaccoOverlayService : Service() {
         const val ACTION_OPEN_CHAT = "com.pochacco.agent.ACTION_OPEN_CHAT"
         const val ACTION_SHOW_BUBBLE = "com.pochacco.agent.ACTION_SHOW_BUBBLE"
         const val ACTION_SUMMON_MUSE = "com.pochacco.agent.ACTION_SUMMON_MUSE"
+        const val ACTION_PROMOTE_MIC_AND_DICTATE = "com.pochacco.agent.ACTION_PROMOTE_MIC_AND_DICTATE"
         const val ACTION_STOP = "com.pochacco.agent.ACTION_STOP"
         const val EXTRA_MODE = "embed_mode"
 
@@ -127,6 +128,8 @@ class PochaccoOverlayService : Service() {
     private var isVoiceDictating = false
     private var isWakeListening = false
     private var wakeRestartRunnable: Runnable? = null
+    private var hasMicFgsCapability = false
+    private var pendingMicMode: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -165,6 +168,15 @@ class PochaccoOverlayService : Service() {
                 syncNativeFirebasePoller()
                 ensureChatOverlayView("bottom")
                 showMuseDock()
+            }
+            ACTION_PROMOTE_MIC_AND_DICTATE -> {
+                startOverlayForeground()
+                val mode = pendingMicMode
+                pendingMicMode = null
+                when (mode) {
+                    "chat" -> startDictationInternal()
+                    "muse" -> if (isMuseRecording) startMuseHoldDictationInternal()
+                }
             }
             ACTION_OPEN_CHAT -> {
                 startOverlayForeground()
@@ -269,7 +281,12 @@ class PochaccoOverlayService : Service() {
         val notification: Notification = notifBuilder.build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val fgType = if (wakeActive) {
+            // Always declare MICROPHONE FGS capability whenever permission is granted!
+            // Note: This does NOT open the mic, drain battery, or pause music while idle;
+            // it only prevents Android 14/15 from silently muting the mic to zeros when
+            // the user taps/holds the mic button inside the floating overlay.
+            val wantMicFgs = hasMicPermission()
+            val fgType = if (wantMicFgs) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
@@ -277,7 +294,9 @@ class PochaccoOverlayService : Service() {
             }
             try {
                 startForeground(NOTIF_ID_FOREGROUND, notification, fgType)
+                hasMicFgsCapability = wantMicFgs
             } catch (_: SecurityException) {
+                hasMicFgsCapability = false
                 startForeground(
                     NOTIF_ID_FOREGROUND,
                     notification,
@@ -285,6 +304,7 @@ class PochaccoOverlayService : Service() {
                 )
             }
         } else {
+            hasMicFgsCapability = hasMicPermission()
             startForeground(NOTIF_ID_FOREGROUND, notification)
         }
     }
@@ -736,6 +756,20 @@ class PochaccoOverlayService : Service() {
         mainHandler.postDelayed(r, delayMs)
     }
 
+    private fun promoteMicFgsAndRun(mode: String) {
+        pendingMicMode = mode
+        val i = Intent(this, AssistLaunchActivity::class.java).apply {
+            putExtra(AssistLaunchActivity.EXTRA_PROMOTE_MIC, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        try {
+            startActivity(i)
+        } catch (_: Exception) {
+            pendingMicMode = null
+            if (mode == "chat") startDictationInternal() else startMuseHoldDictationInternal()
+        }
+    }
+
     private fun startMuseHoldDictation() {
         stopWakeWordListener()
         if (!hasMicPermission()) {
@@ -743,15 +777,19 @@ class PochaccoOverlayService : Service() {
             scheduleMuseAutoDismiss(3000L)
             return
         }
-        val sr = ensureSpeechRecognizer()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !hasMicFgsCapability) {
+            promoteMicFgsAndRun("muse")
+            return
+        }
+        startMuseHoldDictationInternal()
+    }
+
+    private fun startMuseHoldDictationInternal() {
+        val sr = recreateSpeechRecognizer()
         if (sr == null) {
             updateMuseBarVisual(recording = false, label = "語音服務不可用，點一下直接打字")
             scheduleMuseAutoDismiss(4000L)
             return
-        }
-        try {
-            sr.cancel()
-        } catch (_: Exception) {
         }
 
         isVoiceDictating = true
@@ -764,6 +802,7 @@ class PochaccoOverlayService : Service() {
 
             override fun onError(error: Int) {
                 isVoiceDictating = false
+                releaseSpeechRecognizerIfIdle()
                 if (latestMuseTranscript.isNotBlank()) {
                     deliverMuseHoldResult(latestMuseTranscript)
                 } else {
@@ -774,6 +813,7 @@ class PochaccoOverlayService : Service() {
 
             override fun onResults(results: Bundle?) {
                 isVoiceDictating = false
+                releaseSpeechRecognizerIfIdle()
                 val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty().trim()
                 val finalText = best.ifBlank { latestMuseTranscript }
@@ -801,6 +841,7 @@ class PochaccoOverlayService : Service() {
             sr.startListening(buildSpeechIntent(false))
         } catch (_: Exception) {
             isVoiceDictating = false
+            releaseSpeechRecognizerIfIdle()
             updateMuseBarVisual(recording = false, label = "啟動語音失敗，點一下改用打字")
             scheduleMuseAutoDismiss(5000L)
         }
@@ -1366,6 +1407,26 @@ class PochaccoOverlayService : Service() {
         return speechRecognizer
     }
 
+    private fun recreateSpeechRecognizer(): SpeechRecognizer? {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return null
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        return speechRecognizer
+    }
+
+    private fun releaseSpeechRecognizerIfIdle() {
+        if (isVoiceDictating || isWakeListening) return
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        speechRecognizer = null
+    }
+
     private fun buildSpeechIntent(forWakeWord: Boolean): Intent {
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -1404,15 +1465,19 @@ class PochaccoOverlayService : Service() {
             return
         }
 
-        val sr = ensureSpeechRecognizer()
-        if (sr == null) {
-            pushVoiceStateToWeb(false, "手機目前未啟用 Google 語音辨識服務")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !hasMicFgsCapability) {
+            promoteMicFgsAndRun("chat")
             return
         }
 
-        try {
-            sr.cancel()
-        } catch (_: Exception) {
+        startDictationInternal()
+    }
+
+    private fun startDictationInternal() {
+        val sr = recreateSpeechRecognizer()
+        if (sr == null) {
+            pushVoiceStateToWeb(false, "手機目前未啟用 Google 語音辨識服務")
+            return
         }
 
         isVoiceDictating = true
@@ -1434,6 +1499,7 @@ class PochaccoOverlayService : Service() {
 
             override fun onError(error: Int) {
                 isVoiceDictating = false
+                releaseSpeechRecognizerIfIdle()
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_AUDIO -> "麥克風錄音忙碌中，請再試一次"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "請先開啟麥克風權限"
@@ -1446,6 +1512,7 @@ class PochaccoOverlayService : Service() {
 
             override fun onResults(results: Bundle?) {
                 isVoiceDictating = false
+                releaseSpeechRecognizerIfIdle()
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val best = list?.firstOrNull().orEmpty().trim()
                 if (best.isNotEmpty()) {
@@ -1470,6 +1537,7 @@ class PochaccoOverlayService : Service() {
             sr.startListening(buildSpeechIntent(false))
         } catch (e: Exception) {
             isVoiceDictating = false
+            releaseSpeechRecognizerIfIdle()
             pushVoiceStateToWeb(false, "無法啟動語音辨識：${e.message}")
         }
     }
@@ -1481,6 +1549,7 @@ class PochaccoOverlayService : Service() {
             speechRecognizer?.stopListening()
         } catch (_: Exception) {
         }
+        releaseSpeechRecognizerIfIdle()
         pushVoiceStateToWeb(false)
     }
 
