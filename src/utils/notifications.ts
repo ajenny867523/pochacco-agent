@@ -25,6 +25,7 @@ declare global {
       stopVoiceInput?: () => void;
       getOverlayState?: () => string;
       setOverlayOption?: (key: string, enabled: boolean) => void;
+      setTheme?: (theme: string) => void;
     };
     __onPochaccoVoiceResult?: (text: string, isFinal: boolean) => void;
     __onPochaccoVoiceState?: (listening: boolean, errorMsg?: string) => void;

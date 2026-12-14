@@ -1,15 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { PochaccoMood } from '../types';
+import { PochaccoMood, ThemePreset } from '../types';
 
 interface PochaccoStageProps {
   mood: PochaccoMood;
   defaultPose: 'sit' | 'stand';
+  theme?: ThemePreset;
   height?: number;
   onPoke?: () => void;
   compact?: boolean;
 }
+
+const THEME_STAGE_COLORS: Record<ThemePreset, { shadow: number; halo: number; rim: number; hemiGround: number }> = {
+  coral: { shadow: 0xd99b91, halo: 0xe46b64, rim: 0xffd2cc, hemiGround: 0xffe4d6 },
+  cream: { shadow: 0xc9a88a, halo: 0xc98a5b, rim: 0xf5dfca, hemiGround: 0xf6e7d8 },
+  sakura: { shadow: 0xdc9bb6, halo: 0xe47ea4, rim: 0xffd6e7, hemiGround: 0xfce1ec },
+  sky: { shadow: 0x8fb8e2, halo: 0x5d9be0, rim: 0xcce5ff, hemiGround: 0xdceeff },
+};
 
 interface PoseParts {
   container: THREE.Group;
@@ -49,6 +57,7 @@ function makePoseContainer(): PoseParts {
 export const PochaccoStage: React.FC<PochaccoStageProps> = ({
   mood,
   defaultPose,
+  theme = 'coral',
   height = 175,
   onPoke,
   compact = false,
@@ -56,6 +65,7 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const moodRef = useRef<PochaccoMood>(mood);
   const defaultPoseRef = useRef<'sit' | 'stand'>(defaultPose);
+  const themeRef = useRef<ThemePreset>(theme);
   const pokeTimerRef = useRef<number>(0);
   const [loaded, setLoaded] = useState(false);
 
@@ -66,6 +76,10 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
   useEffect(() => {
     defaultPoseRef.current = defaultPose;
   }, [defaultPose]);
+
+  useEffect(() => {
+    themeRef.current = theme;
+  }, [theme]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -304,6 +318,11 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         pointerYaw = THREE.MathUtils.lerp(pointerYaw, 0, dt * 2.5);
       }
 
+      const palette = THEME_STAGE_COLORS[themeRef.current] || THEME_STAGE_COLORS.coral;
+      shadowMat.color.setHex(palette.shadow);
+      rimLight.color.setHex(palette.rim);
+      hemiLight.groundColor.setHex(palette.hemiGround);
+
       if (activeMood === 'idle') {
         rootGroup.position.y = Math.sin(t * 2.2) * 0.025;
         rootGroup.rotation.y = pointerYaw + Math.sin(t * 0.85) * 0.1;
@@ -325,7 +344,7 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         activePose.leftArm.rotation.z = 0.2 + Math.sin(t * 4.5) * 0.12;
         activePose.rightArm.rotation.z = -0.2 - Math.sin(t * 4.5) * 0.12;
         activePose.tail.rotation.y = Math.sin(t * 9.0) * 0.32;
-        haloMat.color.setHex(0xf3a953);
+        haloMat.color.setHex(palette.halo);
         haloMat.opacity = 0.35 + Math.sin(t * 5.0) * 0.18;
         haloRing.scale.setScalar(1 + Math.sin(t * 4.0) * 0.07);
       } else if (activeMood === 'happy') {
@@ -337,7 +356,7 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         activePose.leftArm.rotation.z = 0.85 + Math.sin(t * 11.0) * 0.35;
         activePose.rightArm.rotation.z = -0.85 - Math.sin(t * 11.0) * 0.35;
         activePose.tail.rotation.y = Math.sin(t * 14.0) * 0.45;
-        haloMat.color.setHex(0xe46b64);
+        haloMat.color.setHex(palette.halo);
         haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, 0.28, dt * 6);
         haloRing.scale.setScalar(1.02 + Math.sin(t * 6.0) * 0.06);
       } else {
@@ -350,7 +369,7 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         activePose.leftArm.rotation.z = 1.05 + Math.sin(t * 14.0) * 0.35;
         activePose.rightArm.rotation.z = -1.05 - Math.sin(t * 14.0) * 0.35;
         activePose.tail.rotation.y = Math.sin(t * 16.0) * 0.5;
-        haloMat.color.setHex(0xe46b64);
+        haloMat.color.setHex(palette.halo);
         haloMat.opacity = 0.5 + Math.sin(t * 9.0) * 0.3;
         haloRing.scale.setScalar(1.06 + Math.sin(t * 8.0) * 0.12);
       }

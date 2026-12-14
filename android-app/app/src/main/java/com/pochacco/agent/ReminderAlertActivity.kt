@@ -3,6 +3,7 @@ package com.pochacco.agent
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -42,7 +43,10 @@ class ReminderAlertActivity : AppCompatActivity() {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "🐶 帕恰恰提醒你！"
         val body = intent.getStringExtra(EXTRA_BODY) ?: "時間到囉！"
 
-        findViewById<TextView>(R.id.txtReminderTitle).text = title
+        val palette = OverlayPrefs.getPalette(this)
+        val txtTitle = findViewById<TextView>(R.id.txtReminderTitle)
+        txtTitle.text = title
+        txtTitle.setTextColor(palette.accentDeep)
         findViewById<TextView>(R.id.txtReminderBody).text = body
 
         val img = findViewById<ImageView>(R.id.imgReminderPochacco)
@@ -52,11 +56,16 @@ class ReminderAlertActivity : AppCompatActivity() {
             start()
         }
 
-        findViewById<Button>(R.id.btnReminderOk).setOnClickListener {
+        val btnOk = findViewById<Button>(R.id.btnReminderOk)
+        btnOk.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        btnOk.setOnClickListener {
             finish()
         }
 
-        findViewById<Button>(R.id.btnReminderChat).setOnClickListener {
+        val btnChat = findViewById<Button>(R.id.btnReminderChat)
+        btnChat.backgroundTintList = ColorStateList.valueOf(palette.accentSoft)
+        btnChat.setTextColor(palette.accentDeep)
+        btnChat.setOnClickListener {
             if (Settings.canDrawOverlays(this)) {
                 val svc = Intent(this, PochaccoOverlayService::class.java).apply {
                     action = PochaccoOverlayService.ACTION_OPEN_CHAT

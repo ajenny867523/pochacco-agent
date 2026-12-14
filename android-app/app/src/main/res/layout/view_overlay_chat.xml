@@ -21,6 +21,7 @@
 
         <!-- Native quick-close drag handle bar above WebView -->
         <LinearLayout
+            android:id="@+id/overlayTopBar"
             android:layout_width="match_parent"
             android:layout_height="34dp"
             android:background="@color/pochacco_soft"
@@ -36,6 +37,7 @@
                 android:src="@drawable/pochacco_avatar" />
 
             <TextView
+                android:id="@+id/txtOverlayTopTitle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"

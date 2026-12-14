@@ -132,8 +132,17 @@ export function App() {
 
   const aiConnected = Boolean(getEffectiveLocalKey(soul) || cloudProxyReady);
 
-  // Persist states
-  useEffect(() => saveSoul(soul), [soul]);
+  // Persist states & sync theme to native Android top bar / reminder popup!
+  useEffect(() => {
+    saveSoul(soul);
+    if (typeof window !== 'undefined' && window.PochaccoAndroid?.setTheme) {
+      try {
+        window.PochaccoAndroid.setTheme(soul.theme);
+      } catch {
+        // ignore
+      }
+    }
+  }, [soul]);
   useEffect(() => saveActivePerson(activePerson), [activePerson]);
   useEffect(() => saveMessages(messages), [messages]);
   useEffect(() => saveReminders(reminders), [reminders]);
@@ -382,7 +391,7 @@ export function App() {
     setReminders((prev) => prev.filter((r) => r.id !== id));
   };
 
-  const handleAddMemory = (category: MemoryItem['category'], content: string) => {
+  const handleAddMemory = (category: string, content: string) => {
     const item: MemoryItem = {
       id: `mem-${Date.now()}`,
       category,
@@ -396,6 +405,27 @@ export function App() {
 
   const handleDeleteMemory = (id: string) => {
     setMemories((prev) => prev.filter((m) => m.id !== id));
+  };
+
+  const handleAddMemoryCategory = (label: string): string => {
+    const id = `cat_${Date.now()}`;
+    const hasEmoji = /\p{Emoji}/u.test(label);
+    const formatted = hasEmoji ? label : `🏷️ ${label}`;
+    setSoul((prev) => ({
+      ...prev,
+      customMemoryCategories: [
+        ...(prev.customMemoryCategories || []),
+        { id, label: formatted, custom: true },
+      ],
+    }));
+    return id;
+  };
+
+  const handleDeleteMemoryCategory = (id: string) => {
+    setSoul((prev) => ({
+      ...prev,
+      customMemoryCategories: (prev.customMemoryCategories || []).filter((c) => c.id !== id),
+    }));
   };
 
   const handleClearChat = () => {
@@ -488,6 +518,8 @@ export function App() {
           onTestWatchReminder={handleTestWatchReminder}
           onAddMemory={handleAddMemory}
           onDeleteMemory={handleDeleteMemory}
+          onAddMemoryCategory={handleAddMemoryCategory}
+          onDeleteMemoryCategory={handleDeleteMemoryCategory}
           onPokePochacco={() => setTemporaryMood('happy', 1600)}
           onOpenSettings={() => setShowSettings(true)}
           onClose={() => {
@@ -697,6 +729,8 @@ export function App() {
               onTestWatchReminder={handleTestWatchReminder}
               onAddMemory={handleAddMemory}
               onDeleteMemory={handleDeleteMemory}
+              onAddMemoryCategory={handleAddMemoryCategory}
+              onDeleteMemoryCategory={handleDeleteMemoryCategory}
               onPokePochacco={() => setTemporaryMood('happy', 1600)}
               onOpenSettings={() => setShowSettings(true)}
               onClose={() => setPopupMode('none')}
@@ -740,6 +774,8 @@ export function App() {
               onTestWatchReminder={handleTestWatchReminder}
               onAddMemory={handleAddMemory}
               onDeleteMemory={handleDeleteMemory}
+              onAddMemoryCategory={handleAddMemoryCategory}
+              onDeleteMemoryCategory={handleDeleteMemoryCategory}
               onPokePochacco={() => setTemporaryMood('happy', 1600)}
               onOpenSettings={() => setShowSettings(true)}
               onClose={() => setPopupMode('none')}

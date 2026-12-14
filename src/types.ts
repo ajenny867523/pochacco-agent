@@ -10,6 +10,12 @@ export type ThemePreset = 'coral' | 'cream' | 'sakura' | 'sky';
 
 export type ActivePopupMode = 'none' | 'bottom' | 'bubble';
 
+export interface MemoryCategoryDef {
+  id: string;
+  label: string;
+  custom?: boolean;
+}
+
 export interface SoulConfig {
   agentName: string;
   tone: PochaccoTone;
@@ -25,6 +31,7 @@ export interface SoulConfig {
   geminiApiKey: string;
   geminiModel: string;
   enableWebSearch: boolean;
+  customMemoryCategories: MemoryCategoryDef[];
   estimatedTokensUsed: number;
 }
 
@@ -41,7 +48,7 @@ export interface ReminderItem {
 
 export interface MemoryItem {
   id: string;
-  category: 'food' | 'date' | 'todo' | 'note';
+  category: string;
   content: string;
   createdBy: PersonId;
   createdAt: number;

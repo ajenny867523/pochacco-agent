@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   ChatMessage,
+  MemoryCategoryDef,
   MemoryItem,
   PersonId,
   PochaccoMood,
@@ -46,19 +47,67 @@ interface AgentChatPanelProps {
   onToggleReminderDone: (id: string) => void;
   onDeleteReminder: (id: string) => void;
   onTestWatchReminder: () => void;
-  onAddMemory: (category: MemoryItem['category'], content: string) => void;
+  onAddMemory: (category: string, content: string) => void;
   onDeleteMemory: (id: string) => void;
+  onAddMemoryCategory: (label: string) => string;
+  onDeleteMemoryCategory: (id: string) => void;
   onPokePochacco: () => void;
   onOpenSettings: () => void;
   onClose: () => void;
 }
 
-const CATEGORY_LABELS: Record<MemoryItem['category'], string> = {
-  food: '🍽️ 美食',
-  date: '💕 約會',
-  todo: '🛍️ 待辦',
-  note: '📝 筆記',
-};
+const DEFAULT_CATEGORIES: MemoryCategoryDef[] = [
+  { id: 'food', label: '🍽️ 美食' },
+  { id: 'date', label: '💕 約會' },
+  { id: 'todo', label: '🛍️ 待辦' },
+  { id: 'note', label: '📝 筆記' },
+];
+
+function toDatetimeLocalValue(ts: number): string {
+  const d = new Date(ts);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
+
+function computePresetTimestamp(preset: string): number {
+  const now = Date.now();
+  const relMatch = preset.match(/^rel_(\d+)$/);
+  if (relMatch) {
+    return now + Number(relMatch[1]) * 60_000;
+  }
+  const d = new Date();
+  d.setSeconds(0, 0);
+  if (preset === 'tonight20') {
+    d.setHours(20, 0, 0, 0);
+    if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  }
+  if (preset === 'tonight22') {
+    d.setHours(22, 0, 0, 0);
+    if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  }
+  if (preset === 'tomorrow08') {
+    d.setDate(d.getDate() + 1);
+    d.setHours(8, 0, 0, 0);
+    return d.getTime();
+  }
+  if (preset === 'tomorrow12') {
+    d.setDate(d.getDate() + 1);
+    d.setHours(12, 0, 0, 0);
+    return d.getTime();
+  }
+  if (preset === 'tomorrow20') {
+    d.setDate(d.getDate() + 1);
+    d.setHours(20, 0, 0, 0);
+    return d.getTime();
+  }
+  return now + 10 * 60_000;
+}
 
 export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   variant,
@@ -80,6 +129,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   onTestWatchReminder,
   onAddMemory,
   onDeleteMemory,
+  onAddMemoryCategory,
+  onDeleteMemoryCategory,
   onPokePochacco,
   onOpenSettings,
   onClose,
@@ -90,14 +141,27 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [voiceHint, setVoiceHint] = useState<string | null>(null);
   const [isTypingFocused, setIsTypingFocused] = useState(false);
 
-  // Manual reminder form
+  // Manual reminder form (supports both rich presets AND exact manual date/time!)
   const [remTitle, setRemTitle] = useState('');
-  const [remMinutes, setRemMinutes] = useState('10');
+  const [remPreset, setRemPreset] = useState('rel_10');
+  const [remDateTime, setRemDateTime] = useState(() =>
+    toDatetimeLocalValue(Date.now() + 10 * 60_000)
+  );
   const [remTarget, setRemTarget] = useState<ReminderTarget>('me');
 
-  // Manual memory form
-  const [memCat, setMemCat] = useState<MemoryItem['category']>('food');
+  // Manual memory form + custom categories
+  const allCategories: MemoryCategoryDef[] = [
+    ...DEFAULT_CATEGORIES,
+    ...(soul.customMemoryCategories || []),
+  ];
+  const categoryLabelOf = (id: string) =>
+    allCategories.find((c) => c.id === id)?.label || `🏷️ ${id}`;
+
+  const [memCat, setMemCat] = useState<string>('food');
+  const [memFilter, setMemFilter] = useState<string>('all');
   const [memText, setMemText] = useState('');
+  const [showAddCat, setShowAddCat] = useState(false);
+  const [newCatInput, setNewCatInput] = useState('');
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
@@ -215,12 +279,31 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     rec.start();
   };
 
+  const handlePresetChange = (preset: string) => {
+    setRemPreset(preset);
+    if (preset !== 'custom') {
+      setRemDateTime(toDatetimeLocalValue(computePresetTimestamp(preset)));
+    }
+  };
+
+  const handleManualDateTimeChange = (val: string) => {
+    setRemDateTime(val);
+    setRemPreset('custom');
+  };
+
   const handleAddReminderForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!remTitle.trim()) return;
-    const mins = Math.max(1, Number(remMinutes) || 10);
-    onAddManualReminder(remTitle.trim(), Date.now() + mins * 60_000, remTarget);
+    let triggerAt: number;
+    if (remPreset === 'custom') {
+      const parsed = Date.parse(remDateTime);
+      triggerAt = !Number.isNaN(parsed) ? parsed : Date.now() + 10 * 60_000;
+    } else {
+      triggerAt = computePresetTimestamp(remPreset);
+    }
+    onAddManualReminder(remTitle.trim(), triggerAt, remTarget);
     setRemTitle('');
+    setRemDateTime(toDatetimeLocalValue(computePresetTimestamp(remPreset === 'custom' ? 'rel_10' : remPreset)));
   };
 
   const handleAddMemoryForm = (e: React.FormEvent) => {
@@ -228,6 +311,15 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     if (!memText.trim()) return;
     onAddMemory(memCat, memText.trim());
     setMemText('');
+  };
+
+  const handleCreateCategory = () => {
+    const clean = newCatInput.trim();
+    if (!clean) return;
+    const createdId = onAddMemoryCategory(clean);
+    setMemCat(createdId);
+    setNewCatInput('');
+    setShowAddCat(false);
   };
 
   const quickPrompts = [
@@ -288,6 +380,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
           <PochaccoStage
             mood={mood}
             defaultPose={soul.defaultPose}
+            theme={soul.theme}
             height={isBottom ? 148 : 112}
             compact={!isBottom}
             onPoke={onPokePochacco}
@@ -409,7 +502,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                         <div className="sentinel-details">
                           <div className="sentinel-main">{msg.action.memoryDraft.content}</div>
                           <div className="sentinel-meta">
-                            <span>分類：{CATEGORY_LABELS[msg.action.memoryDraft.category]}</span>
+                            <span>分類：{categoryLabelOf(msg.action.memoryDraft.category)}</span>
                           </div>
                         </div>
                       )}
@@ -516,15 +609,27 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               type="text"
               value={remTitle}
               onChange={(e) => setRemTitle(e.target.value)}
-              placeholder="新增提醒內容（例：買鮮奶）"
+              placeholder="新增提醒內容（例：買鮮奶、吃維他命）"
             />
             <div className="mini-form-row">
-              <select value={remMinutes} onChange={(e) => setRemMinutes(e.target.value)}>
-                <option value="1">1 分鐘後</option>
-                <option value="5">5 分鐘後</option>
-                <option value="10">10 分鐘後</option>
-                <option value="30">30 分鐘後</option>
-                <option value="60">1 小時後</option>
+              <select
+                value={remPreset}
+                onChange={(e) => handlePresetChange(e.target.value)}
+              >
+                <option value="rel_1">⏱️ 1 分鐘後</option>
+                <option value="rel_5">⏱️ 5 分鐘後</option>
+                <option value="rel_10">⏱️ 10 分鐘後</option>
+                <option value="rel_15">⏱️ 15 分鐘後</option>
+                <option value="rel_30">⏱️ 30 分鐘後</option>
+                <option value="rel_60">⏱️ 1 小時後</option>
+                <option value="rel_120">⏱️ 2 小時後</option>
+                <option value="rel_180">⏱️ 3 小時後</option>
+                <option value="tonight20">🌙 今晚 20:00</option>
+                <option value="tonight22">🌙 今晚 22:00</option>
+                <option value="tomorrow08">☀️ 明天早上 08:00</option>
+                <option value="tomorrow12">☀️ 明天中午 12:00</option>
+                <option value="tomorrow20">🌙 明天晚上 20:00</option>
+                <option value="custom">📅 手動指定日期時間</option>
               </select>
               <select
                 value={remTarget}
@@ -534,6 +639,16 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                 <option value="partner">給 {soul.partnerName}</option>
                 <option value="both">給兩個人</option>
               </select>
+            </div>
+            <div className="mini-form-row datetime-row">
+              <label className="datetime-field">
+                <span>📅 指定日期幾點幾分</span>
+                <input
+                  type="datetime-local"
+                  value={remDateTime}
+                  onChange={(e) => handleManualDateTimeChange(e.target.value)}
+                />
+              </label>
               <button type="submit" className="btn-primary-sm">
                 <Plus size={15} /> 加入
               </button>
@@ -614,44 +729,104 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               placeholder="記下想吃的店、紀念日或兩人的秘密..."
             />
             <div className="mini-form-row">
-              <select
-                value={memCat}
-                onChange={(e) => setMemCat(e.target.value as MemoryItem['category'])}
-              >
-                <option value="food">🍽️ 美食</option>
-                <option value="date">💕 約會</option>
-                <option value="todo">🛍️ 待辦</option>
-                <option value="note">📝 筆記</option>
+              <select value={memCat} onChange={(e) => setMemCat(e.target.value)}>
+                {allCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
               </select>
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                onClick={() => setShowAddCat((v) => !v)}
+              >
+                {showAddCat ? '收合' : '+ 新增分類'}
+              </button>
               <button type="submit" className="btn-primary-sm">
                 <Plus size={15} /> 存起來
               </button>
             </div>
+
+            {showAddCat && (
+              <div className="mini-form-row add-cat-row">
+                <input
+                  type="text"
+                  value={newCatInput}
+                  onChange={(e) => setNewCatInput(e.target.value)}
+                  placeholder="輸入新欄位名稱（例：🎁 禮物、✈️ 旅遊）"
+                />
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  onClick={handleCreateCategory}
+                >
+                  新增
+                </button>
+              </div>
+            )}
           </form>
 
-          <div className="sub-list">
-            {memories.length === 0 ? (
-              <div className="empty-hint">還沒有共同記憶，快幫兩人存第一筆吧！</div>
-            ) : (
-              memories.map((m) => (
-                <div key={m.id} className="item-card">
-                  <div className="item-info">
-                    <div className="item-sub">
-                      <span className="pill-cat">{CATEGORY_LABELS[m.category]}</span>
-                      <span>由 {m.createdBy === 'me' ? soul.meName : soul.partnerName} 記錄</span>
-                    </div>
-                    <div className="item-title">{m.content}</div>
-                  </div>
+          {/* Filter pills by category (tap × on custom categories to remove) */}
+          <div className="cat-filter-bar">
+            <button
+              type="button"
+              className={`cat-filter-pill ${memFilter === 'all' ? 'active' : ''}`}
+              onClick={() => setMemFilter('all')}
+            >
+              全部 ({memories.length})
+            </button>
+            {allCategories.map((c) => (
+              <span
+                key={c.id}
+                className={`cat-filter-pill ${memFilter === c.id ? 'active' : ''}`}
+                onClick={() => setMemFilter(c.id)}
+              >
+                {c.label}
+                {c.custom && (
                   <button
                     type="button"
-                    className="icon-btn-muted"
-                    onClick={() => onDeleteMemory(m.id)}
-                    aria-label="刪除"
+                    className="cat-del-x"
+                    title="刪除此自訂分類"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (memFilter === c.id) setMemFilter('all');
+                      if (memCat === c.id) setMemCat('food');
+                      onDeleteMemoryCategory(c.id);
+                    }}
                   >
-                    <Trash2 size={15} />
+                    ×
                   </button>
-                </div>
-              ))
+                )}
+              </span>
+            ))}
+          </div>
+
+          <div className="sub-list">
+            {memories.filter((m) => memFilter === 'all' || m.category === memFilter).length === 0 ? (
+              <div className="empty-hint">這個分類還沒有記憶，快幫兩人存第一筆吧！</div>
+            ) : (
+              memories
+                .filter((m) => memFilter === 'all' || m.category === memFilter)
+                .map((m) => (
+                  <div key={m.id} className="item-card">
+                    <div className="item-info">
+                      <div className="item-sub">
+                        <span className="pill-cat">{categoryLabelOf(m.category)}</span>
+                        <span>由 {m.createdBy === 'me' ? soul.meName : soul.partnerName} 記錄</span>
+                      </div>
+                      <div className="item-title">{m.content}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-btn-muted"
+                      onClick={() => onDeleteMemory(m.id)}
+                      aria-label="刪除"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                ))
             )}
           </div>
         </div>

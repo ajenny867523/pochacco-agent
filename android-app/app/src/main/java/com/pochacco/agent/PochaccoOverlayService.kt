@@ -14,8 +14,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -392,11 +394,42 @@ class PochaccoOverlayService : Service() {
     private fun updateBottomBarVisual(recording: Boolean, label: String) {
         val root = bottomHandleView ?: return
         val txt = root.findViewById<TextView>(R.id.txtBottomHandleLabel)
-        root.setBackgroundResource(
-            if (recording) R.drawable.bg_bottom_dock_recording else R.drawable.bg_bottom_dock
-        )
+        val palette = OverlayPrefs.getPalette(this)
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            if (recording) {
+                setColor(palette.accent)
+                setStroke(dp(2), Color.WHITE)
+            } else {
+                setColor(Color.parseColor("#F5FFFFFF"))
+                setStroke(dp(2), palette.accent)
+            }
+        }
+        root.background = bg
         txt.text = label
         txt.setTextColor(if (recording) Color.WHITE else ContextCompat.getColor(this, R.color.pochacco_ink))
+    }
+
+    private fun applyNativeTheme() {
+        val palette = OverlayPrefs.getPalette(this)
+        chatOverlayView?.let { container ->
+            container.findViewById<View>(R.id.overlayTopBar)?.setBackgroundColor(palette.accentSoft)
+            container.findViewById<TextView>(R.id.txtOverlayTopTitle)?.setTextColor(palette.accentDeep)
+            container.findViewById<TextView>(R.id.btnCloseOverlaySheet)?.setTextColor(palette.accentDeep)
+            val card = container.findViewById<View>(R.id.overlayCard)
+            card?.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(26).toFloat()
+                setColor(palette.cardBg)
+                setStroke(dp(2), palette.accentSoft)
+            }
+        }
+        if (bottomHandleView != null && !isHoldToTalkRecording) {
+            val txt = bottomHandleView?.findViewById<TextView>(R.id.txtBottomHandleLabel)?.text?.toString()
+                ?: "按住說話 · 點一下開對話"
+            updateBottomBarVisual(recording = false, label = txt)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -624,6 +657,7 @@ class PochaccoOverlayService : Service() {
 
             chatOverlayView = container
             chatWebView = webView
+            applyNativeTheme()
         }
 
         val targetUrl = "$BASE_URL?embed=$mode"
@@ -705,8 +739,11 @@ class PochaccoOverlayService : Service() {
         dismissCenterReminderPopup()
         if (!Settings.canDrawOverlays(this)) return
 
+        val palette = OverlayPrefs.getPalette(this)
         val view = LayoutInflater.from(this).inflate(R.layout.activity_reminder_alert, null)
-        view.findViewById<TextView>(R.id.txtReminderTitle).text = title
+        val txtTitle = view.findViewById<TextView>(R.id.txtReminderTitle)
+        txtTitle.text = title
+        txtTitle.setTextColor(palette.accentDeep)
         view.findViewById<TextView>(R.id.txtReminderBody).text = body
 
         val img = view.findViewById<ImageView>(R.id.imgReminderPochacco)
@@ -719,10 +756,15 @@ class PochaccoOverlayService : Service() {
         view.findViewById<View>(R.id.reminderPopupBackdrop).setOnClickListener {
             dismissCenterReminderPopup()
         }
-        view.findViewById<Button>(R.id.btnReminderOk).setOnClickListener {
+        val btnOk = view.findViewById<Button>(R.id.btnReminderOk)
+        btnOk.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        btnOk.setOnClickListener {
             dismissCenterReminderPopup()
         }
-        view.findViewById<Button>(R.id.btnReminderChat).setOnClickListener {
+        val btnChat = view.findViewById<Button>(R.id.btnReminderChat)
+        btnChat.backgroundTintList = ColorStateList.valueOf(palette.accentSoft)
+        btnChat.setTextColor(palette.accentDeep)
+        btnChat.setOnClickListener {
             dismissCenterReminderPopup()
             openChatOverlay("bottom")
         }
@@ -1089,6 +1131,14 @@ class PochaccoOverlayService : Service() {
                 startOverlayForeground()
                 syncTriggerViews()
                 syncWakeWordListener()
+            }
+        }
+
+        @JavascriptInterface
+        fun setTheme(theme: String) {
+            mainHandler.post {
+                OverlayPrefs.setTheme(this@PochaccoOverlayService, theme)
+                applyNativeTheme()
             }
         }
 

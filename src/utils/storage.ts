@@ -23,6 +23,7 @@ export const DEFAULT_SOUL: SoulConfig = {
   geminiApiKey: '',
   geminiModel: 'gemini-3.5-flash-lite',
   enableWebSearch: true,
+  customMemoryCategories: [],
   estimatedTokensUsed: 0,
 };
 
@@ -73,6 +74,9 @@ export function loadSoul(): SoulConfig {
     merged.geminiModel === 'gemini-2.0-flash'
   ) {
     merged.geminiModel = 'gemini-3.5-flash-lite';
+  }
+  if (!Array.isArray(merged.customMemoryCategories)) {
+    merged.customMemoryCategories = [];
   }
   return merged;
 }
