@@ -1,0 +1,400 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { PochaccoMood } from '../types';
+
+interface PochaccoStageProps {
+  mood: PochaccoMood;
+  defaultPose: 'sit' | 'stand';
+  height?: number;
+  onPoke?: () => void;
+  compact?: boolean;
+}
+
+interface PoseParts {
+  container: THREE.Group;
+  leftEar: THREE.Group;
+  rightEar: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  tail: THREE.Group;
+  loaded: boolean;
+}
+
+function makePoseContainer(): PoseParts {
+  const container = new THREE.Group();
+  const leftEar = new THREE.Group();
+  const rightEar = new THREE.Group();
+  const leftArm = new THREE.Group();
+  const rightArm = new THREE.Group();
+  const leftLeg = new THREE.Group();
+  const rightLeg = new THREE.Group();
+  const tail = new THREE.Group();
+  container.add(leftEar, rightEar, leftArm, rightArm, leftLeg, rightLeg, tail);
+  return {
+    container,
+    leftEar,
+    rightEar,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    tail,
+    loaded: false,
+  };
+}
+
+export const PochaccoStage: React.FC<PochaccoStageProps> = ({
+  mood,
+  defaultPose,
+  height = 175,
+  onPoke,
+  compact = false,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const moodRef = useRef<PochaccoMood>(mood);
+  const defaultPoseRef = useRef<'sit' | 'stand'>(defaultPose);
+  const pokeTimerRef = useRef<number>(0);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    moodRef.current = mood;
+  }, [mood]);
+
+  useEffect(() => {
+    defaultPoseRef.current = defaultPose;
+  }, [defaultPose]);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const scene = new THREE.Scene();
+
+    const width = container.clientWidth || 240;
+    const h = container.clientHeight || height;
+
+    const camera = new THREE.PerspectiveCamera(34, width / h, 0.1, 40);
+    camera.position.set(0, compact ? 1.15 : 1.25, compact ? 4.4 : 4.1);
+    camera.lookAt(0, 0.92, 0);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(width, h);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    // Warm studio lighting that keeps Pochacco's white fur soft and bright
+    const hemiLight = new THREE.HemisphereLight(0xfffaf5, 0xffe4d6, 1.35);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
+    keyLight.position.set(2.5, 4.2, 4.0);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffd2cc, 0.75);
+    rimLight.position.set(-3.0, 2.2, -2.5);
+    scene.add(rimLight);
+
+    // Soft floating shadow disc under Pochacco
+    const shadowGeo = new THREE.CircleGeometry(0.72, 32);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0xd99b91,
+      transparent: true,
+      opacity: 0.22,
+    });
+    const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.y = 0.02;
+    scene.add(shadowDisc);
+
+    // Subtle glowing ring when reminding or thinking
+    const haloGeo = new THREE.RingGeometry(0.76, 0.9, 40);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xe46b64,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+    });
+    const haloRing = new THREE.Mesh(haloGeo, haloMat);
+    haloRing.rotation.x = -Math.PI / 2;
+    haloRing.position.y = 0.03;
+    scene.add(haloRing);
+
+    const rootGroup = new THREE.Group();
+    scene.add(rootGroup);
+
+    const standPose = makePoseContainer();
+    const sitPose = makePoseContainer();
+    rootGroup.add(standPose.container, sitPose.container);
+
+    const loader = new GLTFLoader();
+    const BLENDER_SCALE = 0.78;
+    let mounted = true;
+    let loadCount = 0;
+
+    const loadPose = (url: string, pose: PoseParts, isSit: boolean) => {
+      loader.load(
+        url,
+        (gltf) => {
+          if (!mounted) return;
+          const model = gltf.scene;
+          model.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(model);
+          model.scale.setScalar(BLENDER_SCALE);
+          model.position.y = -box.min.y * BLENDER_SCALE;
+
+          pose.container.add(model);
+          pose.container.updateMatrixWorld(true);
+
+          const byName = (name: string) => model.getObjectByName(name);
+          const worldPosOf = (name: string, fallback: THREE.Vector3) => {
+            const obj = byName(name);
+            if (!obj) return fallback;
+            const v = new THREE.Vector3();
+            obj.getWorldPosition(v);
+            return v;
+          };
+          const reparent = (pivot: THREE.Group, pivotWorld: THREE.Vector3, names: string[]) => {
+            const localPos = pose.container.worldToLocal(pivotWorld.clone());
+            pivot.position.copy(localPos);
+            pose.container.updateMatrixWorld(true);
+            for (const n of names) {
+              const obj = byName(n);
+              if (obj) pivot.attach(obj);
+            }
+          };
+
+          reparent(pose.leftEar, worldPosOf('Pochacco_Ear_L', new THREE.Vector3(0.4, 1.4, 0)), [
+            'Pochacco_Ear_L',
+          ]);
+          reparent(pose.rightEar, worldPosOf('Pochacco_Ear_R', new THREE.Vector3(-0.4, 1.4, 0)), [
+            'Pochacco_Ear_R',
+          ]);
+          reparent(
+            pose.leftArm,
+            worldPosOf('Pochacco_Shirt_Sleeve_L', new THREE.Vector3(0.25, 0.65, 0)),
+            ['Pochacco_Shirt_Sleeve_L', 'Pochacco_Arm_L']
+          );
+          reparent(
+            pose.rightArm,
+            worldPosOf('Pochacco_Shirt_Sleeve_R', new THREE.Vector3(-0.25, 0.65, 0)),
+            ['Pochacco_Shirt_Sleeve_R', 'Pochacco_Arm_R']
+          );
+
+          const legL = worldPosOf('Pochacco_Leg_L', new THREE.Vector3(0.18, 0.2, 0));
+          const legR = worldPosOf('Pochacco_Leg_R', new THREE.Vector3(-0.18, 0.2, 0));
+          if (isSit) {
+            legL.y += 0.14;
+            legL.z -= 0.1;
+            legR.y += 0.14;
+            legR.z -= 0.1;
+            reparent(pose.leftLeg, legL, [
+              'Pochacco_Leg_L',
+              'Pochacco_PawPad_Main_L',
+              'Pochacco_PawPad_Toe1_L',
+              'Pochacco_PawPad_Toe2_L',
+              'Pochacco_PawPad_Toe3_L',
+            ]);
+            reparent(pose.rightLeg, legR, [
+              'Pochacco_Leg_R',
+              'Pochacco_PawPad_Main_R',
+              'Pochacco_PawPad_Toe1_R',
+              'Pochacco_PawPad_Toe2_R',
+              'Pochacco_PawPad_Toe3_R',
+            ]);
+          } else {
+            legL.y += 0.12 * BLENDER_SCALE;
+            legR.y += 0.12 * BLENDER_SCALE;
+            reparent(pose.leftLeg, legL, ['Pochacco_Leg_L']);
+            reparent(pose.rightLeg, legR, ['Pochacco_Leg_R']);
+          }
+
+          const tailPos = worldPosOf('Pochacco_Tail', new THREE.Vector3(0, 0.25, -0.3));
+          tailPos.z += 0.08;
+          reparent(pose.tail, tailPos, ['Pochacco_Tail']);
+
+          pose.loaded = true;
+          loadCount++;
+          if (loadCount >= 1) setLoaded(true);
+        },
+        undefined,
+        (err) => {
+          console.error('Failed to load Pochacco GLB:', err);
+        }
+      );
+    };
+
+    loadPose('./assets/pochacco-stand.glb', standPose, false);
+    loadPose('./assets/pochacco-sit.glb', sitPose, true);
+
+    // Subtle pointer tilt for tactile interaction
+    let pointerYaw = 0;
+    let isDragging = false;
+    let lastX = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      isDragging = true;
+      lastX = e.clientX;
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (!isDragging) return;
+      const dx = e.clientX - lastX;
+      lastX = e.clientX;
+      pointerYaw = THREE.MathUtils.clamp(pointerYaw + dx * 0.012, -0.95, 0.95);
+    };
+    const onPointerUp = () => {
+      isDragging = false;
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (!container) return;
+      const w = container.clientWidth || 240;
+      const nh = container.clientHeight || height;
+      camera.aspect = w / nh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, nh);
+    });
+    resizeObserver.observe(container);
+
+    const clock = new THREE.Clock();
+    let rafId = 0;
+
+    const animate = () => {
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      if (pokeTimerRef.current > 0) {
+        pokeTimerRef.current = Math.max(0, pokeTimerRef.current - dt);
+      }
+
+      const activeMood = pokeTimerRef.current > 0 ? 'happy' : moodRef.current;
+      const useStand =
+        activeMood === 'thinking' ||
+        activeMood === 'happy' ||
+        activeMood === 'reminding' ||
+        defaultPoseRef.current === 'stand';
+
+      standPose.container.visible = useStand && standPose.loaded;
+      sitPose.container.visible = !useStand && sitPose.loaded;
+      // Fallback if only one loaded so far
+      if (useStand && !standPose.loaded && sitPose.loaded) {
+        sitPose.container.visible = true;
+      } else if (!useStand && !sitPose.loaded && standPose.loaded) {
+        standPose.container.visible = true;
+      }
+
+      const activePose = standPose.container.visible ? standPose : sitPose;
+
+      // Gently spring yaw back toward center when not dragging
+      if (!isDragging) {
+        pointerYaw = THREE.MathUtils.lerp(pointerYaw, 0, dt * 2.5);
+      }
+
+      if (activeMood === 'idle') {
+        rootGroup.position.y = Math.sin(t * 2.2) * 0.025;
+        rootGroup.rotation.y = pointerYaw + Math.sin(t * 0.85) * 0.1;
+        rootGroup.rotation.z = Math.sin(t * 1.1) * 0.03;
+        activePose.leftEar.rotation.z = Math.sin(t * 1.8) * 0.06;
+        activePose.rightEar.rotation.z = -Math.sin(t * 1.8) * 0.06;
+        activePose.leftArm.rotation.z = Math.sin(t * 2.2) * 0.05;
+        activePose.rightArm.rotation.z = -Math.sin(t * 2.2) * 0.05;
+        activePose.leftArm.rotation.x = 0;
+        activePose.rightArm.rotation.x = 0;
+        activePose.tail.rotation.y = Math.sin(t * 5.2) * 0.22;
+        haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, 0, dt * 5);
+      } else if (activeMood === 'thinking') {
+        rootGroup.position.y = Math.abs(Math.sin(t * 4.0)) * 0.07;
+        rootGroup.rotation.y = pointerYaw + Math.sin(t * 2.1) * 0.22;
+        rootGroup.rotation.z = Math.sin(t * 3.0) * 0.08;
+        activePose.leftEar.rotation.z = 0.14 + Math.sin(t * 7.5) * 0.1;
+        activePose.rightEar.rotation.z = -0.14 - Math.sin(t * 7.5) * 0.1;
+        activePose.leftArm.rotation.z = 0.2 + Math.sin(t * 4.5) * 0.12;
+        activePose.rightArm.rotation.z = -0.2 - Math.sin(t * 4.5) * 0.12;
+        activePose.tail.rotation.y = Math.sin(t * 9.0) * 0.32;
+        haloMat.color.setHex(0xf3a953);
+        haloMat.opacity = 0.35 + Math.sin(t * 5.0) * 0.18;
+        haloRing.scale.setScalar(1 + Math.sin(t * 4.0) * 0.07);
+      } else if (activeMood === 'happy') {
+        rootGroup.position.y = Math.abs(Math.sin(t * 7.2)) * 0.16;
+        rootGroup.rotation.y = pointerYaw + Math.sin(t * 3.5) * 0.16;
+        rootGroup.rotation.z = Math.sin(t * 6.0) * 0.06;
+        activePose.leftEar.rotation.z = 0.2 + Math.sin(t * 10.0) * 0.16;
+        activePose.rightEar.rotation.z = -0.2 - Math.sin(t * 10.0) * 0.16;
+        activePose.leftArm.rotation.z = 0.85 + Math.sin(t * 11.0) * 0.35;
+        activePose.rightArm.rotation.z = -0.85 - Math.sin(t * 11.0) * 0.35;
+        activePose.tail.rotation.y = Math.sin(t * 14.0) * 0.45;
+        haloMat.color.setHex(0xe46b64);
+        haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, 0.28, dt * 6);
+        haloRing.scale.setScalar(1.02 + Math.sin(t * 6.0) * 0.06);
+      } else {
+        // reminding
+        rootGroup.position.y = Math.abs(Math.sin(t * 9.0)) * 0.2;
+        rootGroup.rotation.y = pointerYaw + Math.sin(t * 4.5) * 0.22;
+        rootGroup.rotation.z = Math.sin(t * 8.0) * 0.09;
+        activePose.leftEar.rotation.z = 0.28 + Math.sin(t * 12.0) * 0.18;
+        activePose.rightEar.rotation.z = -0.28 - Math.sin(t * 12.0) * 0.18;
+        activePose.leftArm.rotation.z = 1.05 + Math.sin(t * 14.0) * 0.35;
+        activePose.rightArm.rotation.z = -1.05 - Math.sin(t * 14.0) * 0.35;
+        activePose.tail.rotation.y = Math.sin(t * 16.0) * 0.5;
+        haloMat.color.setHex(0xe46b64);
+        haloMat.opacity = 0.5 + Math.sin(t * 9.0) * 0.3;
+        haloRing.scale.setScalar(1.06 + Math.sin(t * 8.0) * 0.12);
+      }
+
+      const shadowScale = Math.max(0.7, 1 - rootGroup.position.y * 1.4);
+      shadowDisc.scale.setScalar(shadowScale);
+
+      renderer.render(scene, camera);
+    };
+
+    animate();
+
+    return () => {
+      mounted = false;
+      cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, [height, compact]);
+
+  const handleClick = () => {
+    pokeTimerRef.current = 1.4;
+    onPoke?.();
+  };
+
+  return (
+    <div
+      className="pochacco-stage-wrap"
+      style={{ height }}
+      onClick={handleClick}
+      title="點一下跟帕恰狗打招呼，或左右滑動轉轉看"
+    >
+      <div ref={mountRef} className="pochacco-canvas-host" />
+      {!loaded && (
+        <div className="pochacco-loading-fallback">
+          <img src="./assets/pochacco-avatar.jpg" alt="帕恰狗" className="pochacco-fallback-img" />
+        </div>
+      )}
+    </div>
+  );
+};

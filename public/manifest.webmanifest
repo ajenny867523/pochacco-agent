@@ -1,0 +1,18 @@
+{
+  "name": "帕恰恰 AI 專屬小助理",
+  "short_name": "帕恰恰 AI",
+  "description": "給兩個人使用的私人 3D 帕恰狗 AI 代理：隨時提問、互相提醒與三星手錶通知連動",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fdf7f2",
+  "theme_color": "#e46b64",
+  "icons": [
+    {
+      "src": "./assets/pochacco-avatar.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
