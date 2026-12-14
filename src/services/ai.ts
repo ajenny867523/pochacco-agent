@@ -16,6 +16,11 @@ export interface AiReplyResult {
   usedRealApi: boolean;
 }
 
+export interface AvailableModelInfo {
+  id: string;
+  displayName: string;
+}
+
 export function getEnvGeminiKey(): string {
   const k = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
     ?.VITE_GEMINI_API_KEY;
@@ -34,6 +39,57 @@ export async function checkCloudProxyAvailable(): Promise<boolean> {
     return Boolean(data.configured);
   } catch {
     return false;
+  }
+}
+
+/**
+ * Queries Google's free /v1beta/models endpoint (0 tokens) so the user can pick any stronger
+ * live model that their API key actually supports!
+ */
+export async function fetchAvailableGeminiModels(
+  soul: SoulConfig
+): Promise<{ ok: boolean; models: AvailableModelInfo[]; error?: string }> {
+  const key = getEffectiveLocalKey(soul);
+  if (!key) {
+    return { ok: false, models: [], error: '請先填入 Gemini API Key' };
+  }
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      models?: Array<{
+        name?: string;
+        displayName?: string;
+        supportedGenerationMethods?: string[];
+      }>;
+      error?: { message?: string };
+    };
+    if (!res.ok) {
+      return { ok: false, models: [], error: data.error?.message || `HTTP ${res.status}` };
+    }
+    const list = (data.models || [])
+      .filter(
+        (m) =>
+          m.name &&
+          m.supportedGenerationMethods?.includes('generateContent') &&
+          /gemini/i.test(m.name) &&
+          !/embedding|imagen|veo|aqa|tts|audio/i.test(m.name)
+      )
+      .map((m) => ({
+        id: (m.name || '').replace(/^models\//, ''),
+        displayName: m.displayName || (m.name || '').replace(/^models\//, ''),
+      }))
+      // Put newer Gemini 3.5 / 3.0 models at top
+      .sort((a, b) => b.id.localeCompare(a.id));
+
+    return { ok: true, models: list };
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      error: err instanceof Error ? err.message : '網路連線失敗',
+    };
   }
 }
 
@@ -189,6 +245,148 @@ export function parseChineseMemory(input: string): PendingAction['memoryDraft'] 
   return { category, content };
 }
 
+// --- 100% Free Live Web Tools (Zero API Cost, Works on Gemini Free Tier!) ---
+
+const TW_CITIES: Record<string, { name: string; lat: number; lon: number }> = {
+  台北: { name: '台北市', lat: 25.033, lon: 121.5654 },
+  臺北: { name: '台北市', lat: 25.033, lon: 121.5654 },
+  新北: { name: '新北市', lat: 25.012, lon: 121.4657 },
+  基隆: { name: '基隆市', lat: 25.1276, lon: 121.7392 },
+  桃園: { name: '桃園市', lat: 24.9936, lon: 121.301 },
+  新竹: { name: '新竹市', lat: 24.8138, lon: 120.9675 },
+  苗栗: { name: '苗栗縣', lat: 24.5602, lon: 120.8214 },
+  台中: { name: '台中市', lat: 24.1477, lon: 120.6736 },
+  臺中: { name: '台中市', lat: 24.1477, lon: 120.6736 },
+  彰化: { name: '彰化縣', lat: 24.0518, lon: 120.5161 },
+  南投: { name: '南投縣', lat: 23.9609, lon: 120.9718 },
+  雲林: { name: '雲林縣', lat: 23.7092, lon: 120.4313 },
+  嘉義: { name: '嘉義市', lat: 23.4801, lon: 120.4491 },
+  台南: { name: '台南市', lat: 22.9999, lon: 120.227 },
+  臺南: { name: '台南市', lat: 22.9999, lon: 120.227 },
+  高雄: { name: '高雄市', lat: 22.6273, lon: 120.3014 },
+  屏東: { name: '屏東縣', lat: 22.5519, lon: 120.5487 },
+  宜蘭: { name: '宜蘭縣', lat: 24.757, lon: 121.753 },
+  花蓮: { name: '花蓮縣', lat: 23.9872, lon: 121.6015 },
+  台東: { name: '台東縣', lat: 22.7583, lon: 121.1444 },
+  臺東: { name: '台東縣', lat: 22.7583, lon: 121.1444 },
+  澎湖: { name: '澎湖縣', lat: 23.5712, lon: 119.5793 },
+  東京: { name: '東京', lat: 35.6762, lon: 139.6503 },
+  大阪: { name: '大阪', lat: 34.6937, lon: 135.5023 },
+  首爾: { name: '首爾', lat: 37.5665, lon: 126.978 },
+};
+
+function weatherCodeText(code: number): string {
+  if (code === 0) return '晴朗無雲';
+  if (code <= 3) return '多雲時晴';
+  if (code <= 48) return '起霧陰天';
+  if (code <= 57) return '毛毛雨';
+  if (code <= 67) return '下雨';
+  if (code <= 77) return '降雪';
+  if (code <= 82) return '陣雨';
+  return '雷陣雨';
+}
+
+async function fetchFreeLiveContext(
+  input: string
+): Promise<{ contextText: string; sources: Array<{ title: string; url: string }> }> {
+  const sources: Array<{ title: string; url: string }> = [];
+  const parts: string[] = [];
+
+  // 1. Live Weather via free Open-Meteo API
+  if (/天氣|氣溫|幾度|下雨|會不會冷|會不會熱|穿什麼|帶傘/.test(input)) {
+    try {
+      let target = TW_CITIES['台北'];
+      for (const [key, val] of Object.entries(TW_CITIES)) {
+        if (input.includes(key)) {
+          target = val;
+          break;
+        }
+      }
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${target.lat}&longitude=${target.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=3`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const w = (await res.json()) as {
+          current?: {
+            temperature_2m?: number;
+            apparent_temperature?: number;
+            relative_humidity_2m?: number;
+            weather_code?: number;
+          };
+          daily?: {
+            time?: string[];
+            temperature_2m_max?: number[];
+            temperature_2m_min?: number[];
+            precipitation_probability_max?: number[];
+            weather_code?: number[];
+          };
+        };
+        const cur = w.current;
+        const d = w.daily;
+        const lines = [
+          `【即時氣象資料：${target.name}】`,
+          cur
+            ? `目前：${weatherCodeText(cur.weather_code ?? 0)}，氣溫 ${cur.temperature_2m}°C（體感 ${cur.apparent_temperature}°C），濕度 ${cur.relative_humidity_2m}%`
+            : '',
+          d?.time?.[0]
+            ? `今日（${d.time[0]}）：${weatherCodeText(d.weather_code?.[0] ?? 0)}，${d.temperature_2m_min?.[0]}°C～${d.temperature_2m_max?.[0]}°C，降雨機率 ${d.precipitation_probability_max?.[0]}%`
+            : '',
+          d?.time?.[1]
+            ? `明日（${d.time[1]}）：${weatherCodeText(d.weather_code?.[1] ?? 0)}，${d.temperature_2m_min?.[1]}°C～${d.temperature_2m_max?.[1]}°C，降雨機率 ${d.precipitation_probability_max?.[1]}%`
+            : '',
+        ].filter(Boolean);
+        parts.push(lines.join('\n'));
+        sources.push({
+          title: `Open-Meteo ${target.name}即時氣象`,
+          url: `https://www.cwa.gov.tw/V8/C/`,
+        });
+      }
+    } catch {
+      // ignore network error
+    }
+  }
+
+  // 2. Live Chinese Wikipedia lookup for factual / lookup queries
+  if (/查一下|查詢|是什麼|是誰|介紹|哪裡|怎麼去|百科|資料/.test(input) && parts.length === 0) {
+    try {
+      const q = input
+        .replace(/^(請)?(幫我|你可以)?(上網)?(查一下|查詢|查|搜尋|找一下)?/g, '')
+        .replace(/(是什麼|是誰|的資料|嗎|呢|\?|？)$/g, '')
+        .trim();
+      if (q.length >= 2) {
+        const searchRes = await fetch(
+          `https://zh.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+            q
+          )}&format=json&origin=*&srlimit=2`
+        );
+        if (searchRes.ok) {
+          const sd = (await searchRes.json()) as {
+            query?: { search?: Array<{ title?: string; snippet?: string }> };
+          };
+          const hits = sd.query?.search || [];
+          if (hits.length > 0) {
+            const summary = hits
+              .map(
+                (h) =>
+                  `- ${h.title}：${(h.snippet || '').replace(/<[^>]+>/g, '')}`
+              )
+              .join('\n');
+            parts.push(`【即時網路百科搜尋結果】\n${summary}`);
+            const topTitle = hits[0].title || q;
+            sources.push({
+              title: `維基百科：${topTitle}`,
+              url: `https://zh.wikipedia.org/wiki/${encodeURIComponent(topTitle)}`,
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { contextText: parts.join('\n\n'), sources };
+}
+
 function tonePrefix(soul: SoulConfig, activePerson: PersonId): { greet: string; end: string } {
   const name = activePerson === 'me' ? soul.meName : soul.partnerName;
   if (soul.tone === 'playful') {
@@ -204,7 +402,8 @@ function buildSystemPrompt(
   soul: SoulConfig,
   activePerson: PersonId,
   memories: MemoryItem[],
-  reminders: ReminderItem[]
+  reminders: ReminderItem[],
+  liveContext: string
 ): string {
   const speaker = activePerson === 'me' ? soul.meName : soul.partnerName;
   const partner = activePerson === 'me' ? soul.partnerName : soul.meName;
@@ -233,10 +432,8 @@ function buildSystemPrompt(
     `目前說話者：「${speaker}」（另一半是「${partner}」）。`,
     `現在本地時間：${nowLocal}。`,
     `說話風格：${toneDesc}`,
-    `回答原則：使用繁體中文，簡短好讀（適合手機螢幕閱讀），不要輸出 JSON 或程式碼區塊。`,
-    soul.enableWebSearch
-      ? '你已經開啟 Google 即時聯網搜尋功能，遇到需要最新資訊（天氣、餐廳、新聞、電影、價格、營業時間等）請直接上網搜尋並整理重點回覆！'
-      : '',
+    `回答原則：使用繁體中文，簡短溫暖好讀（適合手機螢幕閱讀），不要輸出 JSON 或程式碼區塊。`,
+    liveContext ? `以下為剛剛即時上網抓到的最新資訊，請直接依據這些即時資料回答：\n${liveContext}` : '',
     memLines ? `兩人的共同記憶：\n${memLines}` : '',
     remLines ? `目前待辦提醒：\n${remLines}` : '',
   ]
@@ -261,9 +458,9 @@ async function callGeminiOnce(params: {
   cloudProxyReady: boolean;
   systemText: string;
   contents: Array<{ role: string; parts: Array<{ text: string }> }>;
-  useWebSearch: boolean;
+  useGoogleGrounding: boolean;
 }): Promise<{ ok: boolean; status: number; data: GeminiApiResponse; errorMsg?: string }> {
-  const { model, localKey, cloudProxyReady, systemText, contents, useWebSearch } = params;
+  const { model, localKey, cloudProxyReady, systemText, contents, useGoogleGrounding } = params;
 
   const payload: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: systemText }] },
@@ -273,7 +470,7 @@ async function callGeminiOnce(params: {
       maxOutputTokens: 480,
     },
   };
-  if (useWebSearch) {
+  if (useGoogleGrounding) {
     payload.tools = [{ google_search: {} }];
   }
 
@@ -303,7 +500,7 @@ async function callGeminiOnce(params: {
     const res = await fetch('./api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, systemText, contents, useWebSearch }),
+      body: JSON.stringify({ model, systemText, contents, useWebSearch: useGoogleGrounding }),
     });
     const data = (await res.json().catch(() => ({}))) as GeminiApiResponse;
     if (!res.ok) {
@@ -330,31 +527,26 @@ export async function testGeminiConnection(
       cloudProxyReady,
       systemText: '你是可愛小助理，簡短回應。',
       contents: [{ role: 'user', parts: [{ text: '打個招呼' }] }],
-      useWebSearch: false,
+      useGoogleGrounding: false,
     });
 
     if (attempt.ok) {
       return { ok: true, message: `連線成功！已接通 ${model}` };
     }
 
-    // Retry once on transient 503/429 spikes using the SAME active model (never retired 2.5!)
-    if (attempt.status === 503 || attempt.status === 429) {
-      await new Promise((r) => setTimeout(r, 1300));
+    if (attempt.status === 503) {
+      await new Promise((r) => setTimeout(r, 1200));
       const retry = await callGeminiOnce({
         model,
         localKey,
         cloudProxyReady,
         systemText: '簡短打招呼',
         contents: [{ role: 'user', parts: [{ text: '嗨' }] }],
-        useWebSearch: false,
+        useGoogleGrounding: false,
       });
       if (retry.ok) {
         return { ok: true, message: `連線成功！已接通 ${model}` };
       }
-      return {
-        ok: true,
-        message: `金鑰有效！（Google ${model} 剛剛好多人同時連線，等幾秒再聊即可）`,
-      };
     }
 
     return { ok: false, message: attempt.errorMsg || '連線失敗' };
@@ -406,7 +598,7 @@ export async function askPochacco(params: {
   if (reminderDraft && localAction) {
     const who = targetLabel(reminderDraft.target, soul);
     return {
-      text: `${fastGreet}我幫你整理好提醒囉（本機秒處理，0 Token）！時間到手機跟三星手錶都會通知「${who}」～確認沒問題就點下方按鈕吧！${fastEnd}`,
+      text: `${fastGreet}我幫你整理好提醒囉（本機秒處理，0 Token）！時間到手機正中間跟三星手錶都會通知「${who}」～確認沒問題就點下方按鈕吧！${fastEnd}`,
       action: localAction,
       tokensUsed: 0,
       usedRealApi: false,
@@ -423,38 +615,40 @@ export async function askPochacco(params: {
 
   if (localKey || cloudProxyReady) {
     try {
-      const systemText = buildSystemPrompt(soul, activePerson, memories, reminders);
+      // 1. Run 100% FREE live weather / wiki context fetcher BEFORE calling Gemini!
+      const liveInfo =
+        soul.enableWebSearch !== false
+          ? await fetchFreeLiveContext(trimmed)
+          : { contextText: '', sources: [] };
+
+      const systemText = buildSystemPrompt(
+        soul,
+        activePerson,
+        memories,
+        reminders,
+        liveInfo.contextText
+      );
       const recentTurns = history.slice(-6).map((m) => ({
         role: m.role === 'user' ? 'user' : 'model',
         parts: [{ text: m.text }],
       }));
       const contents = [...recentTurns, { role: 'user', parts: [{ text: trimmed }] }];
-      const wantSearch = soul.enableWebSearch !== false;
 
+      // IMPORTANT: Never attach paid-only google_search grounding tool on Free Tier
+      // (it causes 429 "You exceeded your current quota" on every message!).
+      // Instead we inject free real-time weather/web search context directly into systemText!
       let res = await callGeminiOnce({
         model: primaryModel,
         localKey,
         cloudProxyReady,
         systemText,
         contents,
-        useWebSearch: wantSearch,
+        useGoogleGrounding: false,
       });
 
-      // If google_search tool caused 400 on a specific model, retry cleanly without search tool
-      if (!res.ok && res.status === 400 && wantSearch) {
-        res = await callGeminiOnce({
-          model: primaryModel,
-          localKey,
-          cloudProxyReady,
-          systemText,
-          contents,
-          useWebSearch: false,
-        });
-      }
-
-      // Retry same active model up to 2 times on transient high demand (503/429)
-      for (const delayMs of [1200, 2400]) {
-        if (res.ok || (res.status !== 503 && res.status !== 429)) break;
+      // Retry gently on transient 503 high-demand spikes
+      for (const delayMs of [1200, 2200]) {
+        if (res.ok || res.status !== 503) break;
         await new Promise((r) => setTimeout(r, delayMs));
         res = await callGeminiOnce({
           model: primaryModel,
@@ -462,18 +656,8 @@ export async function askPochacco(params: {
           cloudProxyReady,
           systemText,
           contents,
-          useWebSearch: wantSearch,
+          useGoogleGrounding: false,
         });
-        if (!res.ok && res.status === 400 && wantSearch) {
-          res = await callGeminiOnce({
-            model: primaryModel,
-            localKey,
-            cloudProxyReady,
-            systemText,
-            contents,
-            useWebSearch: false,
-          });
-        }
       }
 
       if (!res.ok) {
@@ -487,29 +671,21 @@ export async function askPochacco(params: {
           .join('')
           .trim() || '汪！我剛剛走神了一下，可以再跟我說一次嗎？';
 
-      const rawChunks = candidate?.groundingMetadata?.groundingChunks || [];
-      const sources = rawChunks
-        .map((c) => ({
-          title: c.web?.title || '網頁來源',
-          url: c.web?.uri || '',
-        }))
-        .filter((s) => Boolean(s.url))
-        .slice(0, 3);
-
-      const tokensUsed = Number(res.data?.usageMetadata?.totalTokenCount || 350);
+      const tokensUsed = Number(res.data?.usageMetadata?.totalTokenCount || 320);
 
       return {
         text: replyText,
-        sources: sources.length > 0 ? sources : undefined,
+        sources: liveInfo.sources.length > 0 ? liveInfo.sources : undefined,
         tokensUsed,
         usedRealApi: true,
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : '連線失敗';
-      const friendly =
-        /high demand|503|429|overloaded/i.test(message)
-          ? 'Google 免費伺服器剛剛好多人同時在用（暫時尖峰壅塞），等 3 秒再傳一次就可以了喔！🐶'
-          : `連線 Gemini API 時遇到小狀況（${message}）。請到右上角「設定」點「測試連線」檢查喔！`;
+      const friendly = /high demand|503|overloaded/i.test(message)
+        ? 'Google 伺服器剛剛好多人同時連線，等 3 秒再傳一次就可以了喔！🐶'
+        : /quota|rate-limit|429/i.test(message)
+        ? '目前的 Gemini 模型觸發了每分鐘／每日免費限額，等 1 分鐘再試，或到設定按「讀取可用模型」切換別的模型喔！'
+        : `連線 Gemini API 時遇到小狀況（${message}）。請到右上角「設定」點「測試連線」檢查喔！`;
       return {
         text: friendly,
         action: localAction,
@@ -571,7 +747,7 @@ export async function askPochacco(params: {
   }
 
   return {
-    text: `${greet}我現在是「免 Key 體驗模式」（0 Token 消耗），已經支援：\n1️⃣ 自然語言設提醒（例：10秒後提醒我測手錶）\n2️⃣ 儲存＆查詢兩人共同記憶（例：記住想吃拉麵）\n\n貼上 Gemini API Key 後就能上網查資料、聊任何問題囉！${end}`,
+    text: `${greet}我現在是「免 Key 體驗模式」（0 Token 消耗），貼上 Gemini API Key 後就能上網查天氣與聊任何問題囉！${end}`,
     tokensUsed: 0,
     usedRealApi: false,
   };

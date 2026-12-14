@@ -14,6 +14,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +22,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -74,16 +77,24 @@ class PochaccoOverlayService : Service() {
 
     private var bottomHandleView: View? = null
     private var bottomHandleParams: WindowManager.LayoutParams? = null
+    private var isBottomTempSummoned = false
+    private var tempSummonDismissRunnable: Runnable? = null
+
+    // Hold-to-talk on bottom handle state
+    private var isHoldToTalkRecording = false
+    private var longPressStartRunnable: Runnable? = null
+    private var latestHoldTranscript: String = ""
 
     private var chatOverlayView: View? = null
     private var chatWebView: WebView? = null
     private var isChatAttached = false
+    private var isWebPageLoaded = false
     private var currentLoadedMode: String? = null
+    private var pendingAutoSendText: String? = null
 
     private var centerReminderView: View? = null
     private var centerReminderAnim: ObjectAnimator? = null
 
-    // Native Android SpeechRecognizer for BOTH in-chat mic button & optional "帕恰恰" wake word
     private var speechRecognizer: SpeechRecognizer? = null
     private var isVoiceDictating = false
     private var isWakeListening = false
@@ -175,7 +186,7 @@ class PochaccoOverlayService : Service() {
 
         val wakeActive = OverlayPrefs.isWakeWordEnabled(this) && hasMicPermission()
         val subtitle = if (wakeActive) {
-            "🎙️ 語音喚醒待命中：喊「帕恰恰」即可從底部彈出"
+            "🎙️ 語音喚醒待命中：喊「帕恰恰」跳出底部長按說話條"
         } else {
             "點此開啟設定，或點下方按鈕直接呼叫帕恰恰"
         }
@@ -225,9 +236,22 @@ class PochaccoOverlayService : Service() {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    @Suppress("DEPRECATION")
+    private fun gentleHaptic(ms: Long = 45L) {
+        try {
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                v.vibrate(ms)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun syncTriggerViews() {
         val wantBubble = OverlayPrefs.isBubbleEnabled(this)
-        val wantBottom = OverlayPrefs.isBottomHandleEnabled(this)
+        val wantBottom = OverlayPrefs.isBottomHandleEnabled(this) || isBottomTempSummoned
 
         if (wantBubble) {
             attachFloatingBubble()
@@ -333,6 +357,48 @@ class PochaccoOverlayService : Service() {
         bubbleParams = null
     }
 
+    // --- Bottom Hold-to-Talk Bar (summoned by saying "帕恰恰" or enabled permanently) ---
+
+    private fun showSummonedBottomBar() {
+        stopWakeWordListener()
+        isBottomTempSummoned = true
+        gentleHaptic(55L)
+        attachBottomHandle()
+        bottomHandleView?.visibility = View.VISIBLE
+        updateBottomBarVisual(recording = false, label = "按住我說話 🎙️")
+
+        // Auto-hide after 15s if user doesn't touch it (unless permanent bottom handle is ON)
+        resetTempBottomAutoHide(15000L)
+    }
+
+    private fun resetTempBottomAutoHide(delayMs: Long) {
+        tempSummonDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        if (!isBottomTempSummoned) return
+        val r = Runnable {
+            if (!isHoldToTalkRecording) {
+                isBottomTempSummoned = false
+                if (!OverlayPrefs.isBottomHandleEnabled(this)) {
+                    detachBottomHandle()
+                } else {
+                    updateBottomBarVisual(recording = false, label = "按住說話 · 點一下開對話")
+                }
+                syncWakeWordListener()
+            }
+        }
+        tempSummonDismissRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    private fun updateBottomBarVisual(recording: Boolean, label: String) {
+        val root = bottomHandleView ?: return
+        val txt = root.findViewById<TextView>(R.id.txtBottomHandleLabel)
+        root.setBackgroundResource(
+            if (recording) R.drawable.bg_bottom_dock_recording else R.drawable.bg_bottom_dock
+        )
+        txt.text = label
+        txt.setTextColor(if (recording) Color.WHITE else ContextCompat.getColor(this, R.color.pochacco_ink))
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun attachBottomHandle() {
         if (bottomHandleView != null) return
@@ -346,20 +412,40 @@ class PochaccoOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dp(10)
+            y = dp(12)
         }
 
-        var downY = 0f
         view.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downY = event.rawY
+                    tempSummonDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+                    isHoldToTalkRecording = false
+                    latestHoldTranscript = ""
+                    val r = Runnable {
+                        isHoldToTalkRecording = true
+                        gentleHaptic(60L)
+                        updateBottomBarVisual(recording = true, label = "🔴 正在聽... 放開送出")
+                        startHoldToTalkDictation()
+                    }
+                    longPressStartRunnable = r
+                    // Hold for >= 220ms enters Hold-to-Talk voice mode!
+                    mainHandler.postDelayed(r, 220L)
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    val swipeUp = downY - event.rawY > 24f
-                    val isTap = abs(downY - event.rawY) <= 24f
-                    if (swipeUp || isTap) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    longPressStartRunnable?.let { mainHandler.removeCallbacks(it) }
+                    longPressStartRunnable = null
+
+                    if (isHoldToTalkRecording) {
+                        isHoldToTalkRecording = false
+                        updateBottomBarVisual(recording = true, label = "✨ 整理中...")
+                        finishHoldToTalkDictation()
+                    } else {
+                        // Short tap opens chat directly for typing!
+                        isBottomTempSummoned = false
+                        if (!OverlayPrefs.isBottomHandleEnabled(this)) {
+                            detachBottomHandle()
+                        }
                         openChatOverlay("bottom")
                     }
                     true
@@ -374,6 +460,10 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun detachBottomHandle() {
+        tempSummonDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        tempSummonDismissRunnable = null
+        longPressStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        longPressStartRunnable = null
         bottomHandleView?.let {
             try {
                 windowManager.removeView(it)
@@ -382,6 +472,106 @@ class PochaccoOverlayService : Service() {
         }
         bottomHandleView = null
         bottomHandleParams = null
+    }
+
+    private fun startHoldToTalkDictation() {
+        stopWakeWordListener()
+        if (!hasMicPermission()) {
+            updateBottomBarVisual(recording = false, label = "請先開啟麥克風權限")
+            resetTempBottomAutoHide(3000L)
+            return
+        }
+        val sr = ensureSpeechRecognizer()
+        if (sr == null) {
+            updateBottomBarVisual(recording = false, label = "語音服務不可用")
+            resetTempBottomAutoHide(3000L)
+            return
+        }
+        try {
+            sr.cancel()
+        } catch (_: Exception) {
+        }
+
+        isVoiceDictating = true
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+
+            override fun onError(error: Int) {
+                isVoiceDictating = false
+                if (latestHoldTranscript.isNotBlank()) {
+                    deliverHoldToTalkResult(latestHoldTranscript)
+                } else {
+                    updateBottomBarVisual(recording = false, label = "沒聽清楚，再按住說一次 🎙️")
+                    resetTempBottomAutoHide(8000L)
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                isVoiceDictating = false
+                val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty().trim()
+                val finalText = best.ifBlank { latestHoldTranscript }
+                if (finalText.isNotBlank()) {
+                    deliverHoldToTalkResult(finalText)
+                } else {
+                    updateBottomBarVisual(recording = false, label = "沒聽到聲音，再試一次 🎙️")
+                    resetTempBottomAutoHide(8000L)
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty().trim()
+                if (partial.isNotBlank()) {
+                    latestHoldTranscript = partial
+                    updateBottomBarVisual(recording = true, label = "🎙️ $partial")
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
+        try {
+            sr.startListening(buildSpeechIntent(false))
+        } catch (_: Exception) {
+            isVoiceDictating = false
+            updateBottomBarVisual(recording = false, label = "啟動語音失敗，點一下開對話")
+            resetTempBottomAutoHide(5000L)
+        }
+    }
+
+    private fun finishHoldToTalkDictation() {
+        try {
+            speechRecognizer?.stopListening()
+        } catch (_: Exception) {
+        }
+        // Safety timeout: if Android ASR doesn't emit onResults within 1.4s after release, use partial text!
+        mainHandler.postDelayed({
+            if (isVoiceDictating) {
+                isVoiceDictating = false
+                if (latestHoldTranscript.isNotBlank()) {
+                    deliverHoldToTalkResult(latestHoldTranscript)
+                } else {
+                    updateBottomBarVisual(recording = false, label = "按住我說話 🎙️")
+                    resetTempBottomAutoHide(8000L)
+                }
+            }
+        }, 1400L)
+    }
+
+    private fun deliverHoldToTalkResult(spokenText: String) {
+        latestHoldTranscript = ""
+        isBottomTempSummoned = false
+        if (!OverlayPrefs.isBottomHandleEnabled(this)) {
+            detachBottomHandle()
+        } else {
+            updateBottomBarVisual(recording = false, label = "按住說話 · 點一下開對話")
+        }
+        openChatOverlay("bottom", autoSendText = spokenText)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -395,7 +585,6 @@ class PochaccoOverlayService : Service() {
             backdrop.setOnClickListener { closeChatOverlay() }
             btnClose.setOnClickListener { closeChatOverlay() }
 
-            // Dynamically push overlay above Samsung Keyboard using WindowInsets IME!
             ViewCompat.setOnApplyWindowInsetsListener(backdrop) { v, insets ->
                 val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
                 val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
@@ -419,7 +608,13 @@ class PochaccoOverlayService : Service() {
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
-            webView.webViewClient = WebViewClient()
+            webView.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    isWebPageLoaded = true
+                    flushPendingAutoSend()
+                }
+            }
             webView.webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     request?.grant(request.resources)
@@ -434,35 +629,57 @@ class PochaccoOverlayService : Service() {
         val targetUrl = "$BASE_URL?embed=$mode"
         if (currentLoadedMode != mode) {
             currentLoadedMode = mode
+            isWebPageLoaded = false
             chatWebView?.loadUrl(targetUrl)
         }
     }
 
-    private fun openChatOverlay(mode: String) {
+    private fun flushPendingAutoSend() {
+        val text = pendingAutoSendText ?: return
+        if (!isWebPageLoaded) return
+        pendingAutoSendText = null
+        val safe = JSONObject.quote(text)
+        mainHandler.postDelayed({
+            chatWebView?.evaluateJavascript(
+                "window.__onPochaccoAutoSend && window.__onPochaccoAutoSend($safe);",
+                null
+            )
+        }, 450L)
+    }
+
+    private fun openChatOverlay(mode: String, autoSendText: String? = null) {
         dismissCenterReminderPopup()
         stopWakeWordListener()
+        if (!autoSendText.isNullOrBlank()) {
+            pendingAutoSendText = autoSendText
+        }
         ensureChatOverlayView(mode)
-        if (isChatAttached) return
 
         bottomHandleView?.visibility = View.GONE
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_DIM_BEHIND,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM
-            dimAmount = 0.28f
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        if (!isChatAttached) {
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                overlayWindowType(),
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.BOTTOM
+                dimAmount = 0.28f
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            }
+
+            chatOverlayView?.let {
+                windowManager.addView(it, params)
+                ViewCompat.requestApplyInsets(it)
+                isChatAttached = true
+                chatWebView?.onResume()
+            }
         }
 
-        chatOverlayView?.let {
-            windowManager.addView(it, params)
-            ViewCompat.requestApplyInsets(it)
-            isChatAttached = true
-            chatWebView?.onResume()
+        if (isWebPageLoaded) {
+            flushPendingAutoSend()
         }
     }
 
@@ -574,13 +791,11 @@ class PochaccoOverlayService : Service() {
 
         nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
 
-        // Check whether phone is locked or screen is off
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val isLockedOrOff = km.isKeyguardLocked || !pm.isInteractive
 
         if (isLockedOrOff) {
-            // Wake screen briefly and launch Lock-Screen Center Pochacco Popup Activity!
             try {
                 val wl = pm.newWakeLock(
                     PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
@@ -594,12 +809,11 @@ class PochaccoOverlayService : Service() {
             } catch (_: Exception) {
             }
         } else {
-            // Unlocked: show Big Center Pochacco Popup right over wallpaper / current app!
             showCenterReminderPopup(title, body)
         }
     }
 
-    // --- Native SpeechRecognizer: Dictation inside Chat & Optional "帕恰恰" Wake Word ---
+    // --- Native SpeechRecognizer: In-chat Mic & Background Wake Word ("帕恰恰") ---
 
     private fun ensureSpeechRecognizer(): SpeechRecognizer? {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return null
@@ -729,7 +943,7 @@ class PochaccoOverlayService : Service() {
 
     private fun syncWakeWordListener() {
         val wantWake = OverlayPrefs.isWakeWordEnabled(this)
-        if (!wantWake || isChatAttached || isVoiceDictating || !hasMicPermission()) {
+        if (!wantWake || isChatAttached || isVoiceDictating || isBottomTempSummoned || !hasMicPermission()) {
             stopWakeWordListener()
             return
         }
@@ -738,7 +952,7 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun startWakeWordCycle() {
-        if (!OverlayPrefs.isWakeWordEnabled(this) || isChatAttached || isVoiceDictating || !hasMicPermission()) {
+        if (!OverlayPrefs.isWakeWordEnabled(this) || isChatAttached || isVoiceDictating || isBottomTempSummoned || !hasMicPermission()) {
             isWakeListening = false
             return
         }
@@ -762,7 +976,8 @@ class PochaccoOverlayService : Service() {
                 isWakeListening = false
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: emptyList()
                 if (list.any { WAKE_REGEX.containsMatchIn(it) }) {
-                    openChatOverlay("bottom")
+                    // Pop up ONLY the cute bottom Hold-to-Talk bar first (not full chat!)
+                    showSummonedBottomBar()
                 } else {
                     scheduleWakeRestart(900L)
                 }
@@ -772,7 +987,7 @@ class PochaccoOverlayService : Service() {
                 val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: emptyList()
                 if (list.any { WAKE_REGEX.containsMatchIn(it) }) {
                     stopWakeWordListener()
-                    openChatOverlay("bottom")
+                    showSummonedBottomBar()
                 }
             }
 

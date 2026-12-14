@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import { PochaccoTone, SoulConfig, ThemePreset } from '../types';
 import { NotifyPermission } from '../utils/notifications';
-import { getEnvGeminiKey, testGeminiConnection } from '../services/ai';
+import {
+  AvailableModelInfo,
+  fetchAvailableGeminiModels,
+  getEnvGeminiKey,
+  testGeminiConnection,
+} from '../services/ai';
 
 interface SoulSettingsModalProps {
   soul: SoulConfig;
@@ -43,7 +48,23 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
   const [showKeyGuide, setShowKeyGuide] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [availableModels, setAvailableModels] = useState<AvailableModelInfo[]>([
+    { id: 'gemini-3.5-flash-lite', displayName: 'gemini-3.5-flash-lite（官方免費推薦）' },
+  ]);
+  const [loadingModels, setLoadingModels] = useState(false);
   const hasEnvKey = Boolean(getEnvGeminiKey());
+
+  const handleLoadModels = async () => {
+    setLoadingModels(true);
+    const res = await fetchAvailableGeminiModels(soul);
+    setLoadingModels(false);
+    if (res.ok && res.models.length > 0) {
+      setAvailableModels(res.models);
+      setTestResult({ ok: true, message: `已載入 ${res.models.length} 個你的帳號可用模型！` });
+    } else {
+      setTestResult({ ok: false, message: res.error || '無法讀取模型列表' });
+    }
+  };
 
   const isNativeAndroid = Boolean(
     typeof window !== 'undefined' && window.PochaccoAndroid?.getOverlayState
@@ -289,12 +310,19 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
             )}
             <div className="field-grid">
               <label>
-                <span>模型（免費最新高速版）</span>
+                <span>模型（可點下方切換進階模型）</span>
                 <select
                   value={soul.geminiModel}
                   onChange={(e) => onUpdateSoul({ geminiModel: e.target.value })}
                 >
-                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（官方推薦免費版）</option>
+                  {!availableModels.some((m) => m.id === soul.geminiModel) && (
+                    <option value={soul.geminiModel}>{soul.geminiModel}</option>
+                  )}
+                  {availableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName}
+                    </option>
+                  ))}
                 </select>
               </label>
               <div className="token-box">
@@ -303,10 +331,19 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
               </div>
             </div>
 
+            <button
+              type="button"
+              className="link-btn"
+              onClick={handleLoadModels}
+              disabled={loadingModels}
+            >
+              {loadingModels ? '讀取中...' : '🔄 讀取此 API Key 可用的所有模型（換更強模型）'}
+            </button>
+
             <label className="toggle-row">
               <div>
-                <strong>🌐 開啟 Google 即時上網查資料</strong>
-                <p>問天氣、餐廳評價、最新新聞或價格時，帕恰恰會直接連網搜尋</p>
+                <strong>🌐 開啟免費即時連網（天氣＆維基百科）</strong>
+                <p>免綁信用卡！問台灣天氣、氣溫降雨或查百科知識都會即時聯網抓最新資料</p>
               </div>
               <input
                 type="checkbox"

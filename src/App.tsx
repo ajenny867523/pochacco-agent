@@ -209,6 +209,8 @@ export function App() {
     setNotifyPerm(perm);
   };
 
+  const handleSendRef = useRef<(text: string) => void>(() => {});
+
   const handleSendMessage = async (text: string) => {
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -253,6 +255,22 @@ export function App() {
       }));
     }
   };
+
+  useEffect(() => {
+    handleSendRef.current = handleSendMessage;
+  });
+
+  // Allow native Android bottom "Hold to Talk" bar to auto-send spoken text the instant chat pops up!
+  useEffect(() => {
+    window.__onPochaccoAutoSend = (spokenText: string) => {
+      if (spokenText && spokenText.trim()) {
+        handleSendRef.current(spokenText.trim());
+      }
+    };
+    return () => {
+      window.__onPochaccoAutoSend = undefined;
+    };
+  }, []);
 
   const handleConfirmAction = async (messageId: string) => {
     const targetMsg = messages.find((m) => m.id === messageId);
