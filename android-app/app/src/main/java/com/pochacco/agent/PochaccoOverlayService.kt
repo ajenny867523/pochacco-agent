@@ -1,7 +1,10 @@
 package com.pochacco.agent
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -17,6 +20,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -32,6 +36,8 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -51,10 +57,13 @@ class PochaccoOverlayService : Service() {
 
         private const val BASE_URL = "https://ajenny867523.github.io/pochacco-agent/"
         private const val CHANNEL_OVERLAY = "pochacco_overlay_channel"
-        private const val CHANNEL_REMINDER = "pochacco_reminder_channel"
+        private const val CHANNEL_REMINDER = "pochacco_reminder_channel_v2"
         private const val NOTIF_ID_FOREGROUND = 1001
 
-        private val WAKE_REGEX = Regex("帕恰|恰恰|帕洽|趴恰|怕恰|爬恰|pochacco", RegexOption.IGNORE_CASE)
+        private val WAKE_REGEX = Regex(
+            "帕恰|恰恰|帕洽|趴恰|怕恰|爬恰|趴擦|帕查|巴恰|pochacco",
+            RegexOption.IGNORE_CASE
+        )
     }
 
     private lateinit var windowManager: WindowManager
@@ -70,6 +79,9 @@ class PochaccoOverlayService : Service() {
     private var chatWebView: WebView? = null
     private var isChatAttached = false
     private var currentLoadedMode: String? = null
+
+    private var centerReminderView: View? = null
+    private var centerReminderAnim: ObjectAnimator? = null
 
     // Native Android SpeechRecognizer for BOTH in-chat mic button & optional "帕恰恰" wake word
     private var speechRecognizer: SpeechRecognizer? = null
@@ -101,11 +113,13 @@ class PochaccoOverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_OPEN_CHAT -> {
+                startOverlayForeground()
                 syncTriggerViews()
                 val mode = intent.getStringExtra(EXTRA_MODE) ?: "bottom"
                 openChatOverlay(mode)
             }
             else -> {
+                startOverlayForeground()
                 syncTriggerViews()
                 syncWakeWordListener()
             }
@@ -131,9 +145,10 @@ class PochaccoOverlayService : Service() {
             getString(R.string.reminder_channel_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "帕恰恰定時提醒（自動同步震動到三星手錶）"
+            description = "帕恰恰定時提醒（支援鎖屏中央彈窗與三星手錶震動）"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 220, 120, 220, 120, 300)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         nm.createNotificationChannel(reminderChannel)
     }
@@ -158,21 +173,38 @@ class PochaccoOverlayService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val wakeActive = OverlayPrefs.isWakeWordEnabled(this) && hasMicPermission()
+        val subtitle = if (wakeActive) {
+            "🎙️ 語音喚醒待命中：喊「帕恰恰」即可從底部彈出"
+        } else {
+            "點此開啟設定，或點下方按鈕直接呼叫帕恰恰"
+        }
+
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_OVERLAY)
             .setSmallIcon(R.drawable.ic_launcher_pochacco)
             .setContentTitle("帕恰恰正在桌布陪伴中 🐶")
-            .setContentText("點此開啟設定，或點下方按鈕直接呼叫帕恰恰")
+            .setContentText(subtitle)
             .setContentIntent(pendingMain)
             .addAction(0, "呼叫帕恰恰", pendingSummon)
             .setOngoing(true)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIF_ID_FOREGROUND,
-                notification,
+            val fgType = if (wakeActive) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            }
+            try {
+                startForeground(NOTIF_ID_FOREGROUND, notification, fgType)
+            } catch (_: SecurityException) {
+                startForeground(
+                    NOTIF_ID_FOREGROUND,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            }
         } else {
             startForeground(NOTIF_ID_FOREGROUND, notification)
         }
@@ -363,7 +395,7 @@ class PochaccoOverlayService : Service() {
             backdrop.setOnClickListener { closeChatOverlay() }
             btnClose.setOnClickListener { closeChatOverlay() }
 
-            // CRITICAL FIX for Samsung Keyboard: dynamically lift overlay above IME keyboard!
+            // Dynamically push overlay above Samsung Keyboard using WindowInsets IME!
             ViewCompat.setOnApplyWindowInsetsListener(backdrop) { v, insets ->
                 val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
                 val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
@@ -407,12 +439,11 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun openChatOverlay(mode: String) {
-        // Pause wake-word listening while chat overlay is open so mic is free for dictation
+        dismissCenterReminderPopup()
         stopWakeWordListener()
         ensureChatOverlayView(mode)
         if (isChatAttached) return
 
-        // Hide bottom handle while chat is open so it NEVER overlaps typing!
         bottomHandleView?.visibility = View.GONE
 
         val params = WindowManager.LayoutParams(
@@ -448,8 +479,124 @@ class PochaccoOverlayService : Service() {
         if (OverlayPrefs.isBottomHandleEnabled(this)) {
             bottomHandleView?.visibility = View.VISIBLE
         }
-        // Resume wake word listening if user enabled it
         mainHandler.postDelayed({ syncWakeWordListener() }, 1000L)
+    }
+
+    // --- Center-Screen Big Pochacco Reminder Pop-up (Unlocked Wallpaper & Lock Screen!) ---
+
+    private fun showCenterReminderPopup(title: String, body: String) {
+        dismissCenterReminderPopup()
+        if (!Settings.canDrawOverlays(this)) return
+
+        val view = LayoutInflater.from(this).inflate(R.layout.activity_reminder_alert, null)
+        view.findViewById<TextView>(R.id.txtReminderTitle).text = title
+        view.findViewById<TextView>(R.id.txtReminderBody).text = body
+
+        val img = view.findViewById<ImageView>(R.id.imgReminderPochacco)
+        centerReminderAnim = ObjectAnimator.ofFloat(img, "translationY", 0f, -22f, 0f).apply {
+            duration = 900
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+
+        view.findViewById<View>(R.id.reminderPopupBackdrop).setOnClickListener {
+            dismissCenterReminderPopup()
+        }
+        view.findViewById<Button>(R.id.btnReminderOk).setOnClickListener {
+            dismissCenterReminderPopup()
+        }
+        view.findViewById<Button>(R.id.btnReminderChat).setOnClickListener {
+            dismissCenterReminderPopup()
+            openChatOverlay("bottom")
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            dimAmount = 0.45f
+        }
+
+        centerReminderView = view
+        try {
+            windowManager.addView(view, params)
+        } catch (_: Exception) {
+            centerReminderView = null
+        }
+    }
+
+    private fun dismissCenterReminderPopup() {
+        centerReminderAnim?.cancel()
+        centerReminderAnim = null
+        centerReminderView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        centerReminderView = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun fireNativeReminderNotification(title: String, body: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val alertIntent = Intent(this, ReminderAlertActivity::class.java).apply {
+            putExtra(ReminderAlertActivity.EXTRA_TITLE, title)
+            putExtra(ReminderAlertActivity.EXTRA_BODY, body)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val reqCode = (System.currentTimeMillis() % 10000).toInt()
+        val fullScreenPI = PendingIntent.getActivity(
+            this,
+            reqCode,
+            alertIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notif = NotificationCompat.Builder(this, CHANNEL_REMINDER)
+            .setSmallIcon(R.drawable.ic_launcher_pochacco)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(fullScreenPI)
+            .setFullScreenIntent(fullScreenPI, true)
+            .build()
+
+        nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
+
+        // Check whether phone is locked or screen is off
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val isLockedOrOff = km.isKeyguardLocked || !pm.isInteractive
+
+        if (isLockedOrOff) {
+            // Wake screen briefly and launch Lock-Screen Center Pochacco Popup Activity!
+            try {
+                val wl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "PochaccoAgent:ReminderWake"
+                )
+                wl.acquire(4500L)
+            } catch (_: Exception) {
+            }
+            try {
+                startActivity(alertIntent)
+            } catch (_: Exception) {
+            }
+        } else {
+            // Unlocked: show Big Center Pochacco Popup right over wallpaper / current app!
+            showCenterReminderPopup(title, body)
+        }
     }
 
     // --- Native SpeechRecognizer: Dictation inside Chat & Optional "帕恰恰" Wake Word ---
@@ -468,7 +615,7 @@ class PochaccoOverlayService : Service() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-TW")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-TW")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             if (forWakeWord) {
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
@@ -607,8 +754,7 @@ class PochaccoOverlayService : Service() {
 
             override fun onError(error: Int) {
                 isWakeListening = false
-                // Gentle backoff so wake word doesn't drain battery rapidly
-                val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 2500L else 1400L
+                val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 2200L else 1100L
                 scheduleWakeRestart(delayMs)
             }
 
@@ -618,7 +764,7 @@ class PochaccoOverlayService : Service() {
                 if (list.any { WAKE_REGEX.containsMatchIn(it) }) {
                     openChatOverlay("bottom")
                 } else {
-                    scheduleWakeRestart(1200L)
+                    scheduleWakeRestart(900L)
                 }
             }
 
@@ -637,7 +783,7 @@ class PochaccoOverlayService : Service() {
             sr.startListening(buildSpeechIntent(true))
         } catch (_: Exception) {
             isWakeListening = false
-            scheduleWakeRestart(2500L)
+            scheduleWakeRestart(2200L)
         }
     }
 
@@ -667,34 +813,6 @@ class PochaccoOverlayService : Service() {
         } catch (_: Exception) {
         }
         speechRecognizer = null
-    }
-
-    private fun fireNativeReminderNotification(title: String, body: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val openIntent = Intent(this, PochaccoOverlayService::class.java).apply {
-            action = ACTION_OPEN_CHAT
-            putExtra(EXTRA_MODE, "bottom")
-        }
-        val pi = PendingIntent.getService(
-            this,
-            (System.currentTimeMillis() % 10000).toInt(),
-            openIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val notif = NotificationCompat.Builder(this, CHANNEL_REMINDER)
-            .setSmallIcon(R.drawable.ic_launcher_pochacco)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .build()
-
-        nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
     }
 
     inner class PochaccoJsBridge {
@@ -736,6 +854,30 @@ class PochaccoOverlayService : Service() {
         }
 
         @JavascriptInterface
+        fun getOverlayState(): String {
+            val obj = JSONObject().apply {
+                put("bubble", OverlayPrefs.isBubbleEnabled(this@PochaccoOverlayService))
+                put("bottom", OverlayPrefs.isBottomHandleEnabled(this@PochaccoOverlayService))
+                put("wakeWord", OverlayPrefs.isWakeWordEnabled(this@PochaccoOverlayService))
+            }
+            return obj.toString()
+        }
+
+        @JavascriptInterface
+        fun setOverlayOption(key: String, enabled: Boolean) {
+            mainHandler.post {
+                when (key) {
+                    "bubble" -> OverlayPrefs.setBubbleEnabled(this@PochaccoOverlayService, enabled)
+                    "bottom" -> OverlayPrefs.setBottomHandleEnabled(this@PochaccoOverlayService, enabled)
+                    "wakeWord" -> OverlayPrefs.setWakeWordEnabled(this@PochaccoOverlayService, enabled)
+                }
+                startOverlayForeground()
+                syncTriggerViews()
+                syncWakeWordListener()
+            }
+        }
+
+        @JavascriptInterface
         fun openSettingsActivity() {
             mainHandler.post {
                 closeChatOverlay()
@@ -748,6 +890,7 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun removeAllViews() {
+        dismissCenterReminderPopup()
         closeChatOverlay()
         detachFloatingBubble()
         detachBottomHandle()

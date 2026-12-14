@@ -23,6 +23,8 @@ declare global {
       openNotificationSettings?: () => void;
       startVoiceInput?: () => void;
       stopVoiceInput?: () => void;
+      getOverlayState?: () => string;
+      setOverlayOption?: (key: string, enabled: boolean) => void;
     };
     __onPochaccoVoiceResult?: (text: string, isFinal: boolean) => void;
     __onPochaccoVoiceState?: (listening: boolean, errorMsg?: string) => void;

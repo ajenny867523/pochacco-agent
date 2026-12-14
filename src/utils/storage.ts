@@ -66,8 +66,12 @@ function safeParse<T>(raw: string | null, fallback: T): T {
 export function loadSoul(): SoulConfig {
   const saved = safeParse<Partial<SoulConfig>>(localStorage.getItem(KEYS.soul), {});
   const merged = { ...DEFAULT_SOUL, ...saved };
-  // Auto-migrate retired Gemini models to gemini-3.5-flash-lite
-  if (merged.geminiModel === 'gemini-2.5-flash' || merged.geminiModel === 'gemini-2.0-flash') {
+  // Auto-migrate retired Gemini 2.x models to gemini-3.5-flash-lite
+  if (
+    merged.geminiModel === 'gemini-2.5-flash' ||
+    merged.geminiModel === 'gemini-2.5-flash-lite' ||
+    merged.geminiModel === 'gemini-2.0-flash'
+  ) {
     merged.geminiModel = 'gemini-3.5-flash-lite';
   }
   return merged;

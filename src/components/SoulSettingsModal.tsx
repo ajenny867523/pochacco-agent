@@ -45,6 +45,29 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const hasEnvKey = Boolean(getEnvGeminiKey());
 
+  const isNativeAndroid = Boolean(
+    typeof window !== 'undefined' && window.PochaccoAndroid?.getOverlayState
+  );
+  const [nativeState, setNativeState] = useState<{
+    bubble: boolean;
+    bottom: boolean;
+    wakeWord: boolean;
+  }>(() => {
+    if (typeof window !== 'undefined' && window.PochaccoAndroid?.getOverlayState) {
+      try {
+        return JSON.parse(window.PochaccoAndroid.getOverlayState());
+      } catch {
+        // ignore
+      }
+    }
+    return { bubble: true, bottom: false, wakeWord: false };
+  });
+
+  const handleNativeToggle = (key: 'bubble' | 'bottom' | 'wakeWord', checked: boolean) => {
+    setNativeState((prev) => ({ ...prev, [key]: checked }));
+    window.PochaccoAndroid?.setOverlayOption?.(key, checked);
+  };
+
   const handleTestKey = async () => {
     setTestingKey(true);
     setTestResult(null);
@@ -67,34 +90,76 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
         </div>
 
         <div className="settings-scroll">
-          {/* 1. Dual Popup Mode Toggles */}
+          {/* 1. Dual Popup Mode Toggles (syncs directly with Android native overlay when inside APK!) */}
           <section className="settings-section">
             <h3>
               <Sliders size={15} /> 彈出方式開關（可同時開啟或自由切換）
             </h3>
-            <label className="toggle-row">
-              <div>
-                <strong>🫧 Messenger 懸浮帕恰狗頭像</strong>
-                <p>帕恰狗小圓球飄在螢幕旁邊，可自由拖曳、一秒點開對話</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={soul.floatingBubbleEnabled}
-                onChange={(e) => onUpdateSoul({ floatingBubbleEnabled: e.target.checked })}
-              />
-            </label>
+            {isNativeAndroid ? (
+              <>
+                <label className="toggle-row">
+                  <div>
+                    <strong>🫧 桌布漂浮去背帕恰恰頭像</strong>
+                    <p>飄在手機桌布與任何 App 旁，可自由拖曳、一秒點開對話</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={nativeState.bubble}
+                    onChange={(e) => handleNativeToggle('bubble', e.target.checked)}
+                  />
+                </label>
 
-            <label className="toggle-row">
-              <div>
-                <strong>⬆️ Muse 底部探頭滑出助理</strong>
-                <p>帕恰狗停駐在畫面底部邊緣，點一下就從螢幕下方探頭滑出</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={soul.bottomSheetEnabled}
-                onChange={(e) => onUpdateSoul({ bottomSheetEnabled: e.target.checked })}
-              />
-            </label>
+                <label className="toggle-row">
+                  <div>
+                    <strong>⬆️ 常駐螢幕最底部小拉把</strong>
+                    <p>預設關閉不擋打字；需要時再開</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={nativeState.bottom}
+                    onChange={(e) => handleNativeToggle('bottom', e.target.checked)}
+                  />
+                </label>
+
+                <label className="toggle-row">
+                  <div>
+                    <strong>🎙️ 喊「帕恰恰」自動從底部彈出</strong>
+                    <p>平常底部乾乾淨淨，對手機喊「帕恰恰」自動跳出對話框</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={nativeState.wakeWord}
+                    onChange={(e) => handleNativeToggle('wakeWord', e.target.checked)}
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label className="toggle-row">
+                  <div>
+                    <strong>🫧 Messenger 懸浮帕恰狗頭像</strong>
+                    <p>帕恰狗小圓球飄在螢幕旁邊，可自由拖曳、一秒點開對話</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={soul.floatingBubbleEnabled}
+                    onChange={(e) => onUpdateSoul({ floatingBubbleEnabled: e.target.checked })}
+                  />
+                </label>
+
+                <label className="toggle-row">
+                  <div>
+                    <strong>⬆️ Muse 底部探頭滑出助理</strong>
+                    <p>帕恰狗停駐在畫面底部邊緣，點一下就從螢幕下方探頭滑出</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={soul.bottomSheetEnabled}
+                    onChange={(e) => onUpdateSoul({ bottomSheetEnabled: e.target.checked })}
+                  />
+                </label>
+              </>
+            )}
           </section>
 
           {/* 2. Soul Personalization */}
@@ -224,13 +289,12 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
             )}
             <div className="field-grid">
               <label>
-                <span>模型（免費超省額度）</span>
+                <span>模型（免費最新高速版）</span>
                 <select
                   value={soul.geminiModel}
                   onChange={(e) => onUpdateSoul({ geminiModel: e.target.value })}
                 >
-                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（官方最新推薦）</option>
-                  <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite（輕量備用）</option>
+                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（官方推薦免費版）</option>
                 </select>
               </label>
               <div className="token-box">

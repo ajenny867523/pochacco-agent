@@ -337,24 +337,24 @@ export async function testGeminiConnection(
       return { ok: true, message: `連線成功！已接通 ${model}` };
     }
 
-    // If primary model is experiencing temporary high demand, test fallback automatically
+    // Retry once on transient 503/429 spikes using the SAME active model (never retired 2.5!)
     if (attempt.status === 503 || attempt.status === 429) {
-      const fallbackModel =
-        model === 'gemini-3.5-flash-lite' ? 'gemini-2.5-flash-lite' : 'gemini-3.5-flash-lite';
-      const fallback = await callGeminiOnce({
-        model: fallbackModel,
+      await new Promise((r) => setTimeout(r, 1300));
+      const retry = await callGeminiOnce({
+        model,
         localKey,
         cloudProxyReady,
         systemText: '簡短打招呼',
         contents: [{ role: 'user', parts: [{ text: '嗨' }] }],
         useWebSearch: false,
       });
-      if (fallback.ok) {
-        return {
-          ok: true,
-          message: `金鑰有效！(${model} 目前高峰繁忙，聊天時會自動切換 ${fallbackModel} 備援)`,
-        };
+      if (retry.ok) {
+        return { ok: true, message: `連線成功！已接通 ${model}` };
       }
+      return {
+        ok: true,
+        message: `金鑰有效！（Google ${model} 剛剛好多人同時連線，等幾秒再聊即可）`,
+      };
     }
 
     return { ok: false, message: attempt.errorMsg || '連線失敗' };
@@ -400,8 +400,6 @@ export async function askPochacco(params: {
 
   const localKey = getEffectiveLocalKey(soul);
   const primaryModel = soul.geminiModel || 'gemini-3.5-flash-lite';
-  const fallbackModel =
-    primaryModel === 'gemini-3.5-flash-lite' ? 'gemini-2.5-flash-lite' : 'gemini-3.5-flash-lite';
 
   // Super Token-Saver Fast-Path: handle clear reminder/memory commands locally with 0 API tokens!
   const { greet: fastGreet, end: fastEnd } = tonePrefix(soul, activePerson);
@@ -454,11 +452,12 @@ export async function askPochacco(params: {
         });
       }
 
-      // If temporary high demand (503/429), wait briefly and auto-fallback to backup model!
-      if (!res.ok && (res.status === 503 || res.status === 429)) {
-        await new Promise((r) => setTimeout(r, 900));
+      // Retry same active model up to 2 times on transient high demand (503/429)
+      for (const delayMs of [1200, 2400]) {
+        if (res.ok || (res.status !== 503 && res.status !== 429)) break;
+        await new Promise((r) => setTimeout(r, delayMs));
         res = await callGeminiOnce({
-          model: fallbackModel,
+          model: primaryModel,
           localKey,
           cloudProxyReady,
           systemText,
@@ -467,7 +466,7 @@ export async function askPochacco(params: {
         });
         if (!res.ok && res.status === 400 && wantSearch) {
           res = await callGeminiOnce({
-            model: fallbackModel,
+            model: primaryModel,
             localKey,
             cloudProxyReady,
             systemText,
