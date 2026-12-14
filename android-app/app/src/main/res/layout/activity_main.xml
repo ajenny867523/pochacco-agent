@@ -84,7 +84,7 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <!-- Step 2: Dual Mode Toggles -->
+        <!-- Step 2: Side Key Muse Summon (Recommended, 0% battery drain & music-friendly!) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -96,7 +96,64 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="步驟 2 · 雙彈出模式開關（可同時開啟）"
+                android:text="步驟 2 · 長按開機鍵（側鍵）喚醒帕恰恰（推薦）"
+                android:textColor="@color/pochacco_coral_dark"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:lineSpacingExtra="2dp"
+                android:text="像 Muse 一樣從底部彈出帕恰恰長按說話條，完全不持續收音、超省電也不會干擾聽音樂！"
+                android:textColor="@color/pochacco_muted"
+                android:textSize="12.5sp" />
+
+            <Button
+                android:id="@+id/btnSetDefaultAssistant"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:backgroundTint="@color/pochacco_coral"
+                android:text="1. 設為預設數位助理（帕恰恰 AI）"
+                android:textColor="@color/white"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnOpenSideKeySettings"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/pochacco_soft"
+                android:text="2. 開啟側鍵設定（長按改為「數位助理」）"
+                android:textColor="@color/pochacco_coral_dark"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnPreviewMuseDock"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/white"
+                android:text="立即預覽 Muse 底部長按說話條"
+                android:textColor="@color/pochacco_ink"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <!-- Step 3: Dual Mode Toggles -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="步驟 3 · 其他彈出方式開關（自由搭配）"
                 android:textColor="@color/pochacco_coral_dark"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -107,9 +164,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:checked="true"
-                android:text="🫧 漂浮去背帕恰恰頭像（像 Messenger 飄在桌布／各 App 旁）"
+                android:text="漂浮去背帕恰恰頭像（拖到螢幕最下方 ✕ 可隨時收起）"
                 android:textColor="@color/pochacco_ink"
-                android:textSize="13.5sp" />
+                android:textSize="13sp" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/switchBottomHandle"
@@ -117,9 +174,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:checked="false"
-                android:text="⬆️ 常駐螢幕最底部「呼叫帕恰恰」小拉把（預設關閉以免擋字）"
+                android:text="常駐螢幕最底部小拉把（預設關閉以免擋字）"
                 android:textColor="@color/pochacco_ink"
-                android:textSize="13.5sp" />
+                android:textSize="13sp" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/switchWakeWord"
@@ -127,9 +184,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:checked="false"
-                android:text="🎙️ 喊「帕恰恰」自動從底部彈出（語音喚醒，需麥克風權限）"
-                android:textColor="@color/pochacco_ink"
-                android:textSize="13.5sp" />
+                android:text="喊「帕恰恰」語音喚醒（持續收音較耗電且會影響音樂，建議關閉改用長按開機鍵）"
+                android:textColor="@color/pochacco_muted"
+                android:textSize="12.5sp" />
         </LinearLayout>
 
         <!-- Step 3: Launch Controls -->

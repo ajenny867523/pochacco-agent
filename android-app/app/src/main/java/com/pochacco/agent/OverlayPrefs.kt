@@ -36,6 +36,22 @@ object OverlayPrefs {
     private const val KEY_AGENT_NAME = "couple_agent_name"
     private const val KEY_SEEN_PINGS = "native_seen_pings"
     private const val KEY_SEEN_REMS = "native_seen_rems"
+    private const val KEY_MIGRATED_WAKE_OFF_V18 = "migrated_wake_off_v18"
+
+    /**
+     * One-time upgrade migration: disable always-on wake-word mic listening by default
+     * so battery isn't drained and music playback is never ducked/paused.
+     * Users can still re-enable it manually if desired, or use Side-Key long-press instead.
+     */
+    fun ensureLowBatteryWakeMigration(context: Context) {
+        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (!p.getBoolean(KEY_MIGRATED_WAKE_OFF_V18, false)) {
+            p.edit()
+                .putBoolean(KEY_WAKE_WORD, false)
+                .putBoolean(KEY_MIGRATED_WAKE_OFF_V18, true)
+                .apply()
+        }
+    }
 
     fun isBubbleEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)

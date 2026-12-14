@@ -1,6 +1,7 @@
 package com.pochacco.agent
 
 import android.Manifest
+import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -26,12 +27,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // If launched via Samsung Assistant gesture (ACTION_ASSIST), immediately summon overlay!
-        if (intent?.action == Intent.ACTION_ASSIST && Settings.canDrawOverlays(this)) {
-            startOverlayService(PochaccoOverlayService.ACTION_OPEN_CHAT, "bottom")
-            finish()
-            return
-        }
+        OverlayPrefs.ensureLowBatteryWakeMigration(this)
 
         setContentView(R.layout.activity_main)
 
@@ -83,6 +79,23 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnGrantNotify).setOnClickListener {
             requestRuntimePermissions()
+        }
+
+        findViewById<Button>(R.id.btnSetDefaultAssistant).setOnClickListener {
+            openDefaultAssistantPicker()
+        }
+
+        findViewById<Button>(R.id.btnOpenSideKeySettings).setOnClickListener {
+            openSamsungSideKeySettings()
+        }
+
+        findViewById<Button>(R.id.btnPreviewMuseDock).setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "請先開啟懸浮顯示權限喔！", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            startOverlayService(PochaccoOverlayService.ACTION_SUMMON_MUSE)
+            moveTaskToBack(true)
         }
 
         findViewById<Button>(R.id.btnStartOverlay).setOnClickListener {
@@ -151,6 +164,59 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "通知與麥克風權限都已經開啟囉 ✅", Toast.LENGTH_SHORT).show()
         } else {
             ActivityCompat.requestPermissions(this, needed.toTypedArray(), 2001)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun openDefaultAssistantPicker() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                    if (rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                        Toast.makeText(this, "帕恰恰已經是預設數位助理囉！可以直接去步驟 2 確認側鍵", Toast.LENGTH_LONG).show()
+                        startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                        return
+                    }
+                    val reqIntent = rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
+                    startActivityForResult(reqIntent, 2002)
+                    return
+                }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            Toast.makeText(this, "請點「數位助理應用程式」並選擇「帕恰恰 AI」", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+        } catch (_: Exception) {
+            Toast.makeText(this, "請到手機設定 → 應用程式 → 選擇預設應用程式 → 數位助理 → 帕恰恰 AI", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        }
+    }
+
+    private fun openSamsungSideKeySettings() {
+        val candidates = listOf(
+            Intent().setClassName(
+                "com.android.settings",
+                "com.android.settings.Settings\$FunctionKeySettingsActivity"
+            ),
+            Intent().setClassName(
+                "com.android.settings",
+                "com.android.settings.Settings\$UsefulFeatureMainActivity"
+            ),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        Toast.makeText(
+            this,
+            "請點：進階功能 → 側鍵 → 長按 → 選擇「數位助理」",
+            Toast.LENGTH_LONG
+        ).show()
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
         }
     }
 

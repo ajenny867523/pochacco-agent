@@ -15,4 +15,12 @@
         <item name="colorPrimary">@color/pochacco_coral</item>
         <item name="colorOnPrimary">@color/white</item>
     </style>
+
+    <style name="Theme.PochaccoInvisible" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

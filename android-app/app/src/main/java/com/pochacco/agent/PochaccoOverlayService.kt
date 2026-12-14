@@ -66,6 +66,7 @@ class PochaccoOverlayService : Service() {
         const val ACTION_SYNC = "com.pochacco.agent.ACTION_SYNC"
         const val ACTION_OPEN_CHAT = "com.pochacco.agent.ACTION_OPEN_CHAT"
         const val ACTION_SHOW_BUBBLE = "com.pochacco.agent.ACTION_SHOW_BUBBLE"
+        const val ACTION_SUMMON_MUSE = "com.pochacco.agent.ACTION_SUMMON_MUSE"
         const val ACTION_STOP = "com.pochacco.agent.ACTION_STOP"
         const val EXTRA_MODE = "embed_mode"
 
@@ -89,6 +90,14 @@ class PochaccoOverlayService : Service() {
 
     private var dismissZoneView: View? = null
     private var isHoveringDismiss = false
+
+    // Muse-style side-key summon dock state
+    private var museDockView: View? = null
+    private var museAutoDismissRunnable: Runnable? = null
+    private var museLongPressRunnable: Runnable? = null
+    private var isMuseRecording = false
+    private var latestMuseTranscript: String = ""
+    private var museBounceAnim: ObjectAnimator? = null
 
     private var firebasePoller: ScheduledExecutorService? = null
 
@@ -121,6 +130,7 @@ class PochaccoOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        OverlayPrefs.ensureLowBatteryWakeMigration(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createNotificationChannels()
         startOverlayForeground()
@@ -146,6 +156,13 @@ class PochaccoOverlayService : Service() {
                 startOverlayForeground()
                 syncTriggerViews()
                 syncNativeFirebasePoller()
+            }
+            ACTION_SUMMON_MUSE -> {
+                startOverlayForeground()
+                syncTriggerViews()
+                syncNativeFirebasePoller()
+                ensureChatOverlayView("bottom")
+                showMuseDock()
             }
             ACTION_OPEN_CHAT -> {
                 startOverlayForeground()
@@ -495,18 +512,280 @@ class PochaccoOverlayService : Service() {
         bubbleParams = null
     }
 
-    // --- Bottom Hold-to-Talk Bar (summoned by saying "帕恰恰" or enabled permanently) ---
+    // --- Muse-Style Bottom Summon Dock (Side/Power Key long-press — 0% battery drain, never pauses music!) ---
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showMuseDock() {
+        stopWakeWordListener()
+        if (isChatAttached) {
+            closeChatOverlay()
+        }
+        dismissMuseDock()
+        if (!Settings.canDrawOverlays(this)) return
+
+        gentleHaptic(45L)
+
+        val view = LayoutInflater.from(this).inflate(R.layout.view_muse_dock, null)
+        val backdrop = view.findViewById<View>(R.id.museBackdrop)
+        val container = view.findViewById<View>(R.id.museContainer)
+        val avatarWrap = view.findViewById<View>(R.id.museAvatarWrap)
+        val imgPochacco = view.findViewById<ImageView>(R.id.imgMusePochacco)
+        val txtName = view.findViewById<TextView>(R.id.txtMuseNameBadge)
+        val museBar = view.findViewById<View>(R.id.museBar)
+
+        val agentName = OverlayPrefs.getCoupleConfig(this).agentName.ifBlank { "帕恰恰" }
+        txtName.text = agentName
+
+        avatarWrap.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#F2121215"))
+            setStroke(dp(2), Color.parseColor("#44FFFFFF"))
+        }
+        txtName.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor("#F227272B"))
+        }
+
+        // Tap outside the Muse dock to dismiss cleanly
+        backdrop.setOnClickListener {
+            if (!isMuseRecording) {
+                dismissMuseDock()
+            }
+        }
+        // Consume clicks on container itself so tapping gap between avatar & bar doesn't dismiss
+        container.setOnClickListener { }
+
+        val holdTouchListener = View.OnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    museAutoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+                    isMuseRecording = false
+                    latestMuseTranscript = ""
+                    val r = Runnable {
+                        isMuseRecording = true
+                        gentleHaptic(55L)
+                        updateMuseBarVisual(recording = true, label = "正在聽... 放開送出")
+                        museBounceAnim?.cancel()
+                        museBounceAnim = ObjectAnimator.ofFloat(imgPochacco, "translationY", 0f, -12f, 0f).apply {
+                            duration = 620L
+                            repeatCount = ValueAnimator.INFINITE
+                            start()
+                        }
+                        startMuseHoldDictation()
+                    }
+                    museLongPressRunnable = r
+                    mainHandler.postDelayed(r, 180L)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    museLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    museLongPressRunnable = null
+                    museBounceAnim?.cancel()
+                    museBounceAnim = null
+                    imgPochacco.translationY = 0f
+
+                    if (isMuseRecording) {
+                        isMuseRecording = false
+                        updateMuseBarVisual(recording = true, label = "整理中...")
+                        finishMuseHoldDictation()
+                    } else if (event.action == MotionEvent.ACTION_UP) {
+                        dismissMuseDock()
+                        openChatOverlay("bottom")
+                    } else {
+                        scheduleMuseAutoDismiss(12000L)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        museBar.setOnTouchListener(holdTouchListener)
+        avatarWrap.setOnTouchListener(holdTouchListener)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM
+        }
+
+        museDockView = view
+        updateMuseBarVisual(recording = false, label = "按住說話，或點一下打字...")
+
+        container.alpha = 0f
+        container.translationY = dp(84).toFloat()
+        try {
+            windowManager.addView(view, params)
+            container.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(210L)
+                .start()
+            scheduleMuseAutoDismiss(15000L)
+        } catch (_: Exception) {
+            museDockView = null
+        }
+    }
+
+    private fun updateMuseBarVisual(recording: Boolean, label: String) {
+        val root = museDockView ?: return
+        val bar = root.findViewById<View>(R.id.museBar)
+        val txt = root.findViewById<TextView>(R.id.txtMusePrompt)
+        val micWrap = root.findViewById<View>(R.id.museMicWrap)
+        val palette = OverlayPrefs.getPalette(this)
+
+        bar.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(28).toFloat()
+            if (recording) {
+                setColor(palette.accent)
+                setStroke(dp(2), Color.WHITE)
+            } else {
+                setColor(Color.parseColor("#EB1E1E22"))
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            }
+        }
+        micWrap.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (recording) Color.parseColor("#38FFFFFF") else Color.parseColor("#1FFFFFFF"))
+        }
+        txt.text = label
+        txt.setTextColor(if (recording) Color.WHITE else Color.parseColor("#DCDCE0"))
+    }
+
+    private fun scheduleMuseAutoDismiss(delayMs: Long) {
+        museAutoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (!isMuseRecording && !isVoiceDictating) {
+                dismissMuseDock()
+            }
+        }
+        museAutoDismissRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    private fun startMuseHoldDictation() {
+        stopWakeWordListener()
+        if (!hasMicPermission()) {
+            updateMuseBarVisual(recording = false, label = "請先開啟麥克風權限")
+            scheduleMuseAutoDismiss(3000L)
+            return
+        }
+        val sr = ensureSpeechRecognizer()
+        if (sr == null) {
+            updateMuseBarVisual(recording = false, label = "語音服務不可用，點一下直接打字")
+            scheduleMuseAutoDismiss(4000L)
+            return
+        }
+        try {
+            sr.cancel()
+        } catch (_: Exception) {
+        }
+
+        isVoiceDictating = true
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+
+            override fun onError(error: Int) {
+                isVoiceDictating = false
+                if (latestMuseTranscript.isNotBlank()) {
+                    deliverMuseHoldResult(latestMuseTranscript)
+                } else {
+                    updateMuseBarVisual(recording = false, label = "沒聽清楚，再按住說一次")
+                    scheduleMuseAutoDismiss(8000L)
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                isVoiceDictating = false
+                val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty().trim()
+                val finalText = best.ifBlank { latestMuseTranscript }
+                if (finalText.isNotBlank()) {
+                    deliverMuseHoldResult(finalText)
+                } else {
+                    updateMuseBarVisual(recording = false, label = "沒聽到聲音，再按住說一次")
+                    scheduleMuseAutoDismiss(8000L)
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty().trim()
+                if (partial.isNotBlank()) {
+                    latestMuseTranscript = partial
+                    updateMuseBarVisual(recording = true, label = partial)
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
+        try {
+            sr.startListening(buildSpeechIntent(false))
+        } catch (_: Exception) {
+            isVoiceDictating = false
+            updateMuseBarVisual(recording = false, label = "啟動語音失敗，點一下改用打字")
+            scheduleMuseAutoDismiss(5000L)
+        }
+    }
+
+    private fun finishMuseHoldDictation() {
+        try {
+            speechRecognizer?.stopListening()
+        } catch (_: Exception) {
+        }
+        mainHandler.postDelayed({
+            if (isVoiceDictating && museDockView != null) {
+                isVoiceDictating = false
+                if (latestMuseTranscript.isNotBlank()) {
+                    deliverMuseHoldResult(latestMuseTranscript)
+                } else {
+                    updateMuseBarVisual(recording = false, label = "按住說話，或點一下打字...")
+                    scheduleMuseAutoDismiss(8000L)
+                }
+            }
+        }, 1400L)
+    }
+
+    private fun deliverMuseHoldResult(spokenText: String) {
+        latestMuseTranscript = ""
+        dismissMuseDock()
+        openChatOverlay("bottom", autoSendText = spokenText)
+    }
+
+    private fun dismissMuseDock() {
+        museAutoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        museAutoDismissRunnable = null
+        museLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
+        museLongPressRunnable = null
+        museBounceAnim?.cancel()
+        museBounceAnim = null
+        isMuseRecording = false
+        museDockView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        museDockView = null
+        syncWakeWordListener()
+    }
+
+    // --- Bottom Hold-to-Talk Bar (enabled permanently if user toggles it on) ---
 
     private fun showSummonedBottomBar() {
-        stopWakeWordListener()
-        isBottomTempSummoned = true
-        gentleHaptic(55L)
-        attachBottomHandle()
-        bottomHandleView?.visibility = View.VISIBLE
-        updateBottomBarVisual(recording = false, label = "按住我說話 🎙️")
-
-        // Auto-hide after 15s if user doesn't touch it (unless permanent bottom handle is ON)
-        resetTempBottomAutoHide(15000L)
+        showMuseDock()
     }
 
     private fun resetTempBottomAutoHide(delayMs: Long) {
@@ -826,6 +1105,7 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun openChatOverlay(mode: String, autoSendText: String? = null) {
+        dismissMuseDock()
         dismissCenterReminderPopup()
         stopWakeWordListener()
         if (!autoSendText.isNullOrBlank()) {
@@ -1140,7 +1420,7 @@ class PochaccoOverlayService : Service() {
 
     private fun syncWakeWordListener() {
         val wantWake = OverlayPrefs.isWakeWordEnabled(this)
-        if (!wantWake || isChatAttached || isVoiceDictating || isBottomTempSummoned || !hasMicPermission()) {
+        if (!wantWake || isChatAttached || museDockView != null || isVoiceDictating || isBottomTempSummoned || !hasMicPermission()) {
             stopWakeWordListener()
             return
         }
@@ -1149,7 +1429,7 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun startWakeWordCycle() {
-        if (!OverlayPrefs.isWakeWordEnabled(this) || isChatAttached || isVoiceDictating || isBottomTempSummoned || !hasMicPermission()) {
+        if (!OverlayPrefs.isWakeWordEnabled(this) || isChatAttached || museDockView != null || isVoiceDictating || isBottomTempSummoned || !hasMicPermission()) {
             isWakeListening = false
             return
         }
@@ -1495,6 +1775,7 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun removeAllViews() {
+        dismissMuseDock()
         dismissCenterReminderPopup()
         closeChatOverlay()
         detachFloatingBubble()

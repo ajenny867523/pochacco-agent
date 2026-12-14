@@ -184,8 +184,8 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
 
                 <label className="toggle-row">
                   <div>
-                    <strong>🎙️ 喊「帕恰恰」自動從底部彈出</strong>
-                    <p>平常底部乾乾淨淨，對手機喊「帕恰恰」自動跳出對話框</p>
+                    <strong>喊「帕恰恰」持續語音喚醒（預設關閉）</strong>
+                    <p>會持續收音較耗電且可能暫停音樂，建議改用「長按開機鍵（側鍵）」呼叫 Muse 底部說話條</p>
                   </div>
                   <input
                     type="checkbox"
