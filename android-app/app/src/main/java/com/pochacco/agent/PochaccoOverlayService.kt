@@ -1,8 +1,10 @@
 package com.pochacco.agent
 
 import android.Manifest
+import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.app.Notification
@@ -97,7 +99,7 @@ class PochaccoOverlayService : Service() {
     private var museLongPressRunnable: Runnable? = null
     private var isMuseRecording = false
     private var latestMuseTranscript: String = ""
-    private var museBounceAnim: ObjectAnimator? = null
+    private var musePochaccoAnim: AnimatorSet? = null
 
     private var firebasePoller: ScheduledExecutorService? = null
 
@@ -536,16 +538,20 @@ class PochaccoOverlayService : Service() {
         val agentName = OverlayPrefs.getCoupleConfig(this).agentName.ifBlank { "帕恰恰" }
         txtName.text = agentName
 
+        val palette = OverlayPrefs.getPalette(this)
         avatarWrap.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#F2121215"))
-            setStroke(dp(2), Color.parseColor("#44FFFFFF"))
+            setColor(Color.parseColor("#FFF8EF"))
+            setStroke(dp(2), palette.accentSoft)
         }
         txtName.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
             setColor(Color.parseColor("#F227272B"))
         }
+
+        // Start lively continuous idle animation (gentle float + cute head tilt + soft breathing)
+        startMusePochaccoAnim(imgPochacco, excited = false)
 
         // Tap outside the Muse dock to dismiss cleanly
         backdrop.setOnClickListener {
@@ -566,12 +572,7 @@ class PochaccoOverlayService : Service() {
                         isMuseRecording = true
                         gentleHaptic(55L)
                         updateMuseBarVisual(recording = true, label = "正在聽... 放開送出")
-                        museBounceAnim?.cancel()
-                        museBounceAnim = ObjectAnimator.ofFloat(imgPochacco, "translationY", 0f, -12f, 0f).apply {
-                            duration = 620L
-                            repeatCount = ValueAnimator.INFINITE
-                            start()
-                        }
+                        startMusePochaccoAnim(imgPochacco, excited = true)
                         startMuseHoldDictation()
                     }
                     museLongPressRunnable = r
@@ -581,13 +582,11 @@ class PochaccoOverlayService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     museLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
                     museLongPressRunnable = null
-                    museBounceAnim?.cancel()
-                    museBounceAnim = null
-                    imgPochacco.translationY = 0f
 
                     if (isMuseRecording) {
                         isMuseRecording = false
                         updateMuseBarVisual(recording = true, label = "整理中...")
+                        startMusePochaccoAnim(imgPochacco, excited = false)
                         finishMuseHoldDictation()
                     } else if (event.action == MotionEvent.ACTION_UP) {
                         dismissMuseDock()
@@ -633,12 +632,79 @@ class PochaccoOverlayService : Service() {
         }
     }
 
+    private fun startMusePochaccoAnim(img: ImageView, excited: Boolean) {
+        musePochaccoAnim?.cancel()
+        musePochaccoAnim = null
+        img.translationY = 0f
+        img.rotation = 0f
+        img.scaleX = 1f
+        img.scaleY = 1f
+
+        val interp = AccelerateDecelerateInterpolator()
+        val bounceY = ObjectAnimator.ofFloat(
+            img,
+            "translationY",
+            0f,
+            if (excited) -12f else -6f,
+            0f
+        ).apply {
+            duration = if (excited) 520L else 1280L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = interp
+        }
+        val tilt = ObjectAnimator.ofFloat(
+            img,
+            "rotation",
+            if (excited) -8f else -5f,
+            if (excited) 8f else 5f,
+            if (excited) -8f else -5f
+        ).apply {
+            duration = if (excited) 640L else 1680L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = interp
+        }
+        val sx = ObjectAnimator.ofFloat(
+            img,
+            "scaleX",
+            if (excited) 1.02f else 1.0f,
+            if (excited) 1.09f else 1.045f,
+            if (excited) 1.02f else 1.0f
+        ).apply {
+            duration = if (excited) 520L else 1280L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = interp
+        }
+        val sy = ObjectAnimator.ofFloat(
+            img,
+            "scaleY",
+            if (excited) 1.02f else 1.0f,
+            if (excited) 1.09f else 1.045f,
+            if (excited) 1.02f else 1.0f
+        ).apply {
+            duration = if (excited) 520L else 1280L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = interp
+        }
+
+        musePochaccoAnim = AnimatorSet().apply {
+            playTogether(bounceY, tilt, sx, sy)
+            start()
+        }
+    }
+
     private fun updateMuseBarVisual(recording: Boolean, label: String) {
         val root = museDockView ?: return
+        val avatarWrap = root.findViewById<View>(R.id.museAvatarWrap)
         val bar = root.findViewById<View>(R.id.museBar)
         val txt = root.findViewById<TextView>(R.id.txtMusePrompt)
         val micWrap = root.findViewById<View>(R.id.museMicWrap)
         val palette = OverlayPrefs.getPalette(this)
+
+        avatarWrap.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#FFF8EF"))
+            setStroke(dp(if (recording) 3 else 2), if (recording) palette.accent else palette.accentSoft)
+        }
 
         bar.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -769,8 +835,8 @@ class PochaccoOverlayService : Service() {
         museAutoDismissRunnable = null
         museLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
         museLongPressRunnable = null
-        museBounceAnim?.cancel()
-        museBounceAnim = null
+        musePochaccoAnim?.cancel()
+        musePochaccoAnim = null
         isMuseRecording = false
         museDockView?.let {
             try {

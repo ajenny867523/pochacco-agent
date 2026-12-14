@@ -19,12 +19,14 @@
         android:paddingEnd="18dp"
         android:paddingBottom="34dp">
 
-        <!-- Circular Pochacco avatar like Muse -->
+        <!-- Cream-white circular badge so Pochacco's black ears pop clearly! -->
         <FrameLayout
             android:id="@+id/museAvatarWrap"
-            android:layout_width="76dp"
-            android:layout_height="76dp"
-            android:elevation="10dp"
+            android:layout_width="86dp"
+            android:layout_height="86dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:elevation="12dp"
             android:padding="4dp">
 
             <ImageView
