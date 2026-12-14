@@ -753,14 +753,14 @@ select {
   cursor: pointer;
 }
 
-/* 3D Pochacco Hero Stage (compact & raised so chat area is spacious!) */
+/* 3D Pochacco Hero Stage (compact & cleanly spaced above tabs!) */
 .pochacco-hero-band {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-top: -4px;
-  margin-bottom: -2px;
+  margin-top: -2px;
+  margin-bottom: 5px;
 }
 
 .pochacco-stage-wrap {
@@ -793,23 +793,45 @@ select {
 .pochacco-side-bubble {
   position: absolute;
   right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  max-width: 132px;
+  top: 44%;
+  max-width: 126px;
   padding: 5px 10px;
   border-radius: 14px;
   border-bottom-left-radius: 4px;
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.95);
   border: 1px solid var(--accent-border);
   box-shadow: var(--shadow-sm);
   font-size: 11px;
   font-weight: 700;
+  line-height: 1.35;
   color: var(--accent-deep);
   pointer-events: none;
-  animation: popScale 0.2s ease;
+  will-change: transform, opacity;
+  animation: bubbleEntrance 0.24s ease-out both, bubbleFloat 2.4s ease-in-out 0.24s infinite;
 }
 
-/* Tabs */
+@keyframes bubbleEntrance {
+  from {
+    opacity: 0;
+    transform: translate3d(6px, -42%, 0) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0) scale(1);
+  }
+}
+
+@keyframes bubbleFloat {
+  0%,
+  100% {
+    transform: translate3d(0, -50%, 0);
+  }
+  50% {
+    transform: translate3d(0, calc(-50% - 5px), 0);
+  }
+}
+
+/* Tabs (slim and clean so halo never overlaps!) */
 .agent-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -821,13 +843,13 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 5px 8px;
-  border-radius: 11px;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 10px;
   border: 1px solid transparent;
-  background: rgba(42, 40, 41, 0.04);
+  background: rgba(42, 40, 41, 0.045);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
 }

@@ -63,6 +63,16 @@ interface AgentChatPanelProps {
   onClose: () => void;
 }
 
+const POKE_PHRASES = [
+  '汪！交給我處理～',
+  '今天辛苦啦！',
+  '帕恰恰隨時都在！',
+  '今天過的開心嗎～',
+  '來跟帕恰恰一起玩！',
+  '想帕恰恰了嗎？',
+  '尾巴搖搖～嘿嘿！',
+];
+
 const DEFAULT_CATEGORIES: MemoryCategoryDef[] = [
   { id: 'food', label: '🍽️ 美食' },
   { id: 'date', label: '💕 約會' },
@@ -164,6 +174,21 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [voiceHint, setVoiceHint] = useState<string | null>(null);
   const [isTypingFocused, setIsTypingFocused] = useState(false);
+  const [pokePhrase, setPokePhrase] = useState<string>(POKE_PHRASES[0]);
+  const [showPokeBubble, setShowPokeBubble] = useState(false);
+  const pokeBubbleTimerRef = useRef<number | null>(null);
+
+  const handlePochaccoTapped = () => {
+    const candidates = POKE_PHRASES.filter((p) => p !== pokePhrase);
+    const picked = candidates[Math.floor(Math.random() * candidates.length)] || POKE_PHRASES[0];
+    setPokePhrase(picked);
+    setShowPokeBubble(true);
+    if (pokeBubbleTimerRef.current) window.clearTimeout(pokeBubbleTimerRef.current);
+    pokeBubbleTimerRef.current = window.setTimeout(() => {
+      setShowPokeBubble(false);
+    }, 2600);
+    onPokePochacco();
+  };
 
   // Manual reminder form (supports both rich presets AND custom visual date/time picker!)
   const [remTitle, setRemTitle] = useState('');
@@ -408,17 +433,17 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             mood={mood}
             defaultPose={soul.defaultPose}
             theme={soul.theme}
-            height={isBottom ? 96 : 84}
+            height={isBottom ? 104 : 92}
             compact={true}
-            onPoke={onPokePochacco}
+            onPoke={handlePochaccoTapped}
           />
-          {mood !== 'idle' && (
+          {(showPokeBubble || mood === 'thinking' || mood === 'reminding') && (
             <div className="pochacco-side-bubble">
               {mood === 'thinking'
                 ? '正在幫你想辦法...'
                 : mood === 'reminding'
                 ? '有提醒時間到囉！'
-                : soul.catchphrase || '汪！'}
+                : pokePhrase}
             </div>
           )}
         </div>
@@ -430,7 +455,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             className={tab === 'chat' ? 'active' : ''}
             onClick={() => setTab('chat')}
           >
-            <MessageCircle size={15} />
+            <MessageCircle size={13} />
             <span>對話</span>
           </button>
           <button
@@ -438,7 +463,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             className={tab === 'reminders' ? 'active' : ''}
             onClick={() => setTab('reminders')}
           >
-            <Bell size={15} />
+            <Bell size={13} />
             <span>提醒</span>
             {activeReminders.length > 0 && (
               <span className="tab-count">{activeReminders.length}</span>
@@ -449,7 +474,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             className={tab === 'memories' ? 'active' : ''}
             onClick={() => setTab('memories')}
           >
-            <BookHeart size={15} />
+            <BookHeart size={13} />
             <span>記憶庫</span>
           </button>
         </div>

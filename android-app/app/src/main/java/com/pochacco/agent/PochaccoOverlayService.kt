@@ -49,14 +49,23 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.hypot
 
 class PochaccoOverlayService : Service() {
 
     companion object {
         const val ACTION_SYNC = "com.pochacco.agent.ACTION_SYNC"
         const val ACTION_OPEN_CHAT = "com.pochacco.agent.ACTION_OPEN_CHAT"
+        const val ACTION_SHOW_BUBBLE = "com.pochacco.agent.ACTION_SHOW_BUBBLE"
         const val ACTION_STOP = "com.pochacco.agent.ACTION_STOP"
         const val EXTRA_MODE = "embed_mode"
 
@@ -65,6 +74,7 @@ class PochaccoOverlayService : Service() {
         private const val CHANNEL_REMINDER = "pochacco_reminder_channel_v2"
         private const val NOTIF_ID_FOREGROUND = 1001
 
+        private val ROOM_SANITIZE_REGEX = Regex("[.#$\\[\\]/\\s]+")
         private val WAKE_REGEX = Regex(
             "帕恰|恰恰|帕洽|趴恰|怕恰|爬恰|趴擦|帕查|巴恰|爸恰|拍恰|啪恰|帕佳|帕家|帕差|恰狗|帕狗|pochacco",
             RegexOption.IGNORE_CASE
@@ -76,6 +86,11 @@ class PochaccoOverlayService : Service() {
 
     private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
+
+    private var dismissZoneView: View? = null
+    private var isHoveringDismiss = false
+
+    private var firebasePoller: ScheduledExecutorService? = null
 
     private var bottomHandleView: View? = null
     private var bottomHandleParams: WindowManager.LayoutParams? = null
@@ -120,22 +135,30 @@ class PochaccoOverlayService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopAllSpeech()
+                stopNativeFirebasePoller()
                 removeAllViews()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_SHOW_BUBBLE -> {
+                OverlayPrefs.setBubbleEnabled(this, true)
+                startOverlayForeground()
+                syncTriggerViews()
+                syncNativeFirebasePoller()
+            }
             ACTION_OPEN_CHAT -> {
                 startOverlayForeground()
                 syncTriggerViews()
+                syncNativeFirebasePoller()
                 val mode = intent.getStringExtra(EXTRA_MODE) ?: "bottom"
                 openChatOverlay(mode)
             }
             else -> {
                 startOverlayForeground()
                 syncTriggerViews()
-                // Pre-warm hidden WebView so Firebase realtime pings & shared reminders work
-                // immediately in the background even before tapping Pochacco once!
+                syncNativeFirebasePoller()
+                // Pre-warm hidden WebView so web settings sync immediately once configured
                 ensureChatOverlayView("bottom")
                 notifyOverlayVisible(false)
                 syncWakeWordListener()
@@ -191,20 +214,40 @@ class PochaccoOverlayService : Service() {
         )
 
         val wakeActive = OverlayPrefs.isWakeWordEnabled(this) && hasMicPermission()
-        val subtitle = if (wakeActive) {
-            "🎙️ 語音喚醒待命中：喊「帕恰恰」跳出底部長按說話條"
-        } else {
-            "點此開啟設定，或點下方按鈕直接呼叫帕恰恰"
+        val bubbleVisible = OverlayPrefs.isBubbleEnabled(this)
+        val coupleCfg = OverlayPrefs.getCoupleConfig(this)
+        val coupleActive = coupleCfg.enabled && coupleCfg.dbUrl.isNotBlank() && coupleCfg.roomCode.isNotBlank()
+
+        val subtitle = when {
+            !bubbleVisible && coupleActive -> "漂浮頭像已收起 · 背景雙人通知仍持續待命中"
+            !bubbleVisible -> "漂浮頭像已收起 · 點下方「顯示漂浮帕恰恰」隨時叫出"
+            wakeActive -> "語音喚醒待命中：喊「帕恰恰」跳出底部長按說話條"
+            coupleActive -> "桌布陪伴與背景雙人通知待命中"
+            else -> "點此開啟設定，或點下方按鈕直接呼叫帕恰恰"
         }
 
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_OVERLAY)
+        val notifBuilder = NotificationCompat.Builder(this, CHANNEL_OVERLAY)
             .setSmallIcon(R.drawable.ic_launcher_pochacco)
-            .setContentTitle("帕恰恰正在桌布陪伴中 🐶")
+            .setContentTitle("帕恰恰待命中")
             .setContentText(subtitle)
             .setContentIntent(pendingMain)
             .addAction(0, "呼叫帕恰恰", pendingSummon)
             .setOngoing(true)
-            .build()
+
+        if (!bubbleVisible) {
+            val showBubbleIntent = Intent(this, PochaccoOverlayService::class.java).apply {
+                action = ACTION_SHOW_BUBBLE
+            }
+            val pendingShowBubble = PendingIntent.getService(
+                this,
+                2,
+                showBubbleIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            notifBuilder.addAction(0, "顯示漂浮帕恰恰", pendingShowBubble)
+        }
+
+        val notification: Notification = notifBuilder.build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val fgType = if (wakeActive) {
@@ -312,8 +355,9 @@ class PochaccoOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
-                    if (abs(dx) > 10 || abs(dy) > 10) {
+                    if (!moved && (abs(dx) > 10 || abs(dy) > 10)) {
                         moved = true
+                        showDismissZone()
                     }
                     params.x = initialX + dx
                     params.y = initialY + dy
@@ -321,16 +365,33 @@ class PochaccoOverlayService : Service() {
                         windowManager.updateViewLayout(view, params)
                     } catch (_: Exception) {
                     }
+                    if (moved) {
+                        val w = resources.displayMetrics.widthPixels
+                        val h = resources.displayMetrics.heightPixels
+                        val bubbleCx = params.x + dp(36)
+                        val bubbleCy = params.y + dp(36)
+                        val targetX = w / 2
+                        val targetY = h - dp(86)
+                        val dist = hypot((bubbleCx - targetX).toDouble(), (bubbleCy - targetY).toDouble())
+                        updateDismissZoneHighlight(dist < dp(88))
+                    }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val shouldDismiss = moved && isHoveringDismiss && event.action == MotionEvent.ACTION_UP
+                    hideDismissZone()
+                    if (shouldDismiss) {
+                        gentleHaptic(55L)
+                        OverlayPrefs.setBubbleEnabled(this, false)
+                        detachFloatingBubble()
+                        startOverlayForeground()
+                    } else if (!moved && event.action == MotionEvent.ACTION_UP) {
                         if (isChatAttached) {
                             closeChatOverlay()
                         } else {
                             openChatOverlay("bubble")
                         }
-                    } else {
+                    } else if (moved) {
                         val w = resources.displayMetrics.widthPixels
                         val h = resources.displayMetrics.heightPixels
                         val snapRight = params.x + dp(38) >= w / 2
@@ -352,7 +413,78 @@ class PochaccoOverlayService : Service() {
         windowManager.addView(view, params)
     }
 
+    private fun showDismissZone() {
+        if (dismissZoneView != null) return
+        val zone = LayoutInflater.from(this).inflate(R.layout.view_dismiss_zone, null)
+        val circle = zone.findViewById<TextView>(R.id.dismissCircle)
+        circle.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#AA2A2829"))
+            setStroke(dp(2), Color.WHITE)
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(42)
+        }
+
+        zone.alpha = 0f
+        zone.translationY = dp(40).toFloat()
+        dismissZoneView = zone
+        isHoveringDismiss = false
+        try {
+            windowManager.addView(zone, params)
+            zone.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(160L)
+                .start()
+        } catch (_: Exception) {
+            dismissZoneView = null
+        }
+    }
+
+    private fun updateDismissZoneHighlight(hovering: Boolean) {
+        if (hovering == isHoveringDismiss) return
+        isHoveringDismiss = hovering
+        val zone = dismissZoneView ?: return
+        val circle = zone.findViewById<TextView>(R.id.dismissCircle)
+        val hint = zone.findViewById<TextView>(R.id.dismissHint)
+        val palette = OverlayPrefs.getPalette(this)
+
+        circle.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (hovering) palette.accent else Color.parseColor("#AA2A2829"))
+            setStroke(dp(2), Color.WHITE)
+        }
+        val targetScale = if (hovering) 1.18f else 1.0f
+        circle.animate().scaleX(targetScale).scaleY(targetScale).setDuration(120L).start()
+        hint.text = if (hovering) "放開收起帕恰恰" else "拖到這裡收起"
+        if (hovering) {
+            gentleHaptic(30L)
+        }
+    }
+
+    private fun hideDismissZone() {
+        isHoveringDismiss = false
+        dismissZoneView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        dismissZoneView = null
+    }
+
     private fun detachFloatingBubble() {
+        hideDismissZone()
         bubbleView?.let {
             try {
                 windowManager.removeView(it)
@@ -1095,6 +1227,157 @@ class PochaccoOverlayService : Service() {
         speechRecognizer = null
     }
 
+    // --- Pure Native Kotlin Background Firebase Sync (Works even when bubble is dismissed or app is closed!) ---
+
+    private fun syncNativeFirebasePoller() {
+        val cfg = OverlayPrefs.getCoupleConfig(this)
+        val ready = cfg.enabled && cfg.dbUrl.isNotBlank() && cfg.roomCode.isNotBlank()
+        if (!ready) {
+            stopNativeFirebasePoller()
+            return
+        }
+        if (firebasePoller != null && !firebasePoller!!.isShutdown) return
+
+        val exec = Executors.newSingleThreadScheduledExecutor()
+        firebasePoller = exec
+        exec.scheduleWithFixedDelay(
+            {
+                try {
+                    pollFirebaseOnce()
+                } catch (_: Exception) {
+                }
+            },
+            1L,
+            4L,
+            TimeUnit.SECONDS
+        )
+    }
+
+    private fun stopNativeFirebasePoller() {
+        try {
+            firebasePoller?.shutdownNow()
+        } catch (_: Exception) {
+        }
+        firebasePoller = null
+    }
+
+    private fun formatPersonLabel(person: String, cfg: CoupleSyncConfig): String {
+        val emoji = if (person == "me") "👩" else "🧑"
+        if (person == cfg.myRole) return "$emoji 我"
+        val otherName = if (person == "me") {
+            if (cfg.meName.isNotBlank() && cfg.meName != "我") cfg.meName else "女朋友"
+        } else {
+            if (cfg.partnerName.isNotBlank() && cfg.partnerName != "我") cfg.partnerName else "男朋友"
+        }
+        return "$emoji $otherName"
+    }
+
+    private fun formatTargetLabel(target: String, cfg: CoupleSyncConfig): String {
+        if (target == "both") return "兩個人"
+        return formatPersonLabel(target, cfg)
+    }
+
+    private fun pollFirebaseOnce() {
+        val cfg = OverlayPrefs.getCoupleConfig(this)
+        if (!cfg.enabled || cfg.dbUrl.isBlank() || cfg.roomCode.isBlank()) return
+
+        var base = cfg.dbUrl.trim().trimEnd('/')
+        if (!base.startsWith("http://", ignoreCase = true) && !base.startsWith("https://", ignoreCase = true)) {
+            base = "https://$base"
+        }
+        val safeRoom = ROOM_SANITIZE_REGEX.replace(cfg.roomCode.trim(), "-").take(48)
+        if (safeRoom.length < 3) return
+        val encodedRoom = URLEncoder.encode(safeRoom, "UTF-8").replace("+", "%20")
+        val endpoint = "$base/rooms/$encodedRoom.json"
+
+        var conn: HttpURLConnection? = null
+        val body: String
+        try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode !in 200..299) return
+            body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn?.disconnect()
+        }
+
+        val trimmed = body.trim()
+        if (trimmed.isEmpty() || trimmed == "null" || !trimmed.startsWith("{")) return
+
+        val root = JSONObject(trimmed)
+        val now = System.currentTimeMillis()
+
+        // 1. Check incoming partner pings ("傳愛你給女朋友 / 男朋友")
+        val pingsObj = root.optJSONObject("pings")
+        if (pingsObj != null) {
+            val keys = pingsObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val p = pingsObj.optJSONObject(key) ?: continue
+                val id = p.optString("id", key).ifBlank { key }
+                val from = p.optString("from", "")
+                val to = p.optString("to", "")
+                val text = p.optString("text", "").trim()
+                val createdAt = p.optLong("createdAt", 0L)
+
+                if (text.isEmpty() || from.isEmpty()) continue
+                if (from == cfg.myRole) continue
+                if (to != cfg.myRole && to != "both") continue
+                if (createdAt > 0L && now - createdAt >= 30 * 60_000L) continue
+                if (OverlayPrefs.hasSeenPing(this, id)) continue
+
+                OverlayPrefs.markPingSeen(this, id)
+                val senderLabel = formatPersonLabel(from, cfg)
+                val notifTitle = "$senderLabel 託${cfg.agentName}對你說"
+                mainHandler.post {
+                    fireNativeReminderNotification(notifTitle, text)
+                }
+            }
+        }
+
+        // 2. Check due shared reminders aimed at this phone's user or 'both'
+        val remList = mutableListOf<JSONObject>()
+        val rawRems = root.opt("reminders")
+        when (rawRems) {
+            is JSONArray -> {
+                for (i in 0 until rawRems.length()) {
+                    rawRems.optJSONObject(i)?.let { remList.add(it) }
+                }
+            }
+            is JSONObject -> {
+                val keys = rawRems.keys()
+                while (keys.hasNext()) {
+                    rawRems.optJSONObject(keys.next())?.let { remList.add(it) }
+                }
+            }
+        }
+
+        for (r in remList) {
+            val id = r.optString("id", "").trim()
+            val titleText = r.optString("title", "").trim()
+            val completed = r.optBoolean("completed", false)
+            val triggerAt = r.optLong("triggerAt", 0L)
+            val target = r.optString("target", "both")
+
+            if (id.isEmpty() || titleText.isEmpty() || completed || triggerAt <= 0L) continue
+            if (triggerAt > now) continue
+            if (now - triggerAt >= 30 * 60_000L) continue
+            if (target != cfg.myRole && target != "both") continue
+            if (OverlayPrefs.hasNotifiedReminder(this, id)) continue
+
+            OverlayPrefs.markReminderNotified(this, id)
+            val who = formatTargetLabel(target, cfg)
+            val notifTitle = "${cfg.agentName}提醒（給 $who）"
+            mainHandler.post {
+                fireNativeReminderNotification(notifTitle, titleText)
+            }
+        }
+    }
+
     inner class PochaccoJsBridge {
         @JavascriptInterface
         fun closeOverlay() {
@@ -1166,6 +1449,40 @@ class PochaccoOverlayService : Service() {
         }
 
         @JavascriptInterface
+        fun syncCoupleConfig(
+            dbUrl: String,
+            roomCode: String,
+            person: String,
+            enabled: Boolean,
+            meName: String,
+            partnerName: String,
+            agentName: String
+        ) {
+            OverlayPrefs.saveCoupleConfig(
+                this@PochaccoOverlayService,
+                CoupleSyncConfig(
+                    dbUrl = dbUrl,
+                    roomCode = roomCode,
+                    myRole = person,
+                    enabled = enabled,
+                    meName = meName,
+                    partnerName = partnerName,
+                    agentName = agentName
+                )
+            )
+            mainHandler.post {
+                startOverlayForeground()
+                syncNativeFirebasePoller()
+            }
+        }
+
+        @JavascriptInterface
+        fun isNativeSyncActive(): Boolean {
+            val cfg = OverlayPrefs.getCoupleConfig(this@PochaccoOverlayService)
+            return cfg.enabled && cfg.dbUrl.isNotBlank() && cfg.roomCode.isNotBlank()
+        }
+
+        @JavascriptInterface
         fun openSettingsActivity() {
             mainHandler.post {
                 closeChatOverlay()
@@ -1189,6 +1506,7 @@ class PochaccoOverlayService : Service() {
 
     override fun onDestroy() {
         stopAllSpeech()
+        stopNativeFirebasePoller()
         removeAllViews()
         super.onDestroy()
     }

@@ -67,6 +67,7 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
   const defaultPoseRef = useRef<'sit' | 'stand'>(defaultPose);
   const themeRef = useRef<ThemePreset>(theme);
   const pokeTimerRef = useRef<number>(0);
+  const pokeAnimRef = useRef<'jump' | 'wave'>('jump');
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -90,9 +91,9 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
     const width = container.clientWidth || 240;
     const h = container.clientHeight || height;
 
-    const camera = new THREE.PerspectiveCamera(32, width / h, 0.1, 40);
-    camera.position.set(0, compact ? 1.05 : 1.08, compact ? 3.95 : 3.72);
-    camera.lookAt(0, 0.84, 0);
+    const camera = new THREE.PerspectiveCamera(31, width / h, 0.1, 40);
+    camera.position.set(0, compact ? 0.98 : 1.02, compact ? 4.05 : 3.9);
+    camera.lookAt(0, 0.72, 0);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -118,20 +119,20 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
     rimLight.position.set(-3.0, 2.2, -2.5);
     scene.add(rimLight);
 
-    // Soft floating shadow disc under Pochacco
-    const shadowGeo = new THREE.CircleGeometry(0.72, 32);
+    // Compact soft shadow disc under Pochacco so it never touches the tab buttons below
+    const shadowGeo = new THREE.CircleGeometry(0.54, 32);
     const shadowMat = new THREE.MeshBasicMaterial({
       color: 0xd99b91,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.2,
     });
     const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
     shadowDisc.rotation.x = -Math.PI / 2;
     shadowDisc.position.y = 0.02;
     scene.add(shadowDisc);
 
-    // Subtle glowing ring when reminding or thinking
-    const haloGeo = new THREE.RingGeometry(0.76, 0.9, 40);
+    // Compact glowing ring when reminding or thinking
+    const haloGeo = new THREE.RingGeometry(0.56, 0.67, 40);
     const haloMat = new THREE.MeshBasicMaterial({
       color: 0xe46b64,
       transparent: true,
@@ -380,18 +381,57 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         haloMat.opacity = 0.35 + Math.sin(t * 5.0) * 0.18;
         haloRing.scale.setScalar(1 + Math.sin(t * 4.0) * 0.07);
       } else if (activeMood === 'happy') {
-        rootGroup.position.y = Math.abs(Math.sin(t * 7.2)) * 0.16;
-        rootGroup.rotation.y = pointerYaw + Math.sin(t * 3.5) * 0.16;
-        rootGroup.rotation.z = Math.sin(t * 6.0) * 0.06;
-        const earHappy = 0.1 + Math.abs(Math.sin(t * 8.0)) * 0.16;
-        activePose.leftEar.rotation.z = earHappy;
-        activePose.rightEar.rotation.z = -earHappy;
-        activePose.leftArm.rotation.z = 0.85 + Math.sin(t * 11.0) * 0.35;
-        activePose.rightArm.rotation.z = -0.85 - Math.sin(t * 11.0) * 0.35;
-        activePose.tail.rotation.y = Math.sin(t * 14.0) * 0.45;
+        if (pokeTimerRef.current > 0 && pokeAnimRef.current === 'wave') {
+          // Animation 2: Cute single-arm high wave + high perked ears + playful head tilt!
+          rootGroup.position.y = THREE.MathUtils.lerp(
+            rootGroup.position.y,
+            Math.abs(Math.sin(t * 4.2)) * 0.045,
+            dt * 10
+          );
+          rootGroup.rotation.y = pointerYaw + Math.sin(t * 2.2) * 0.14;
+          rootGroup.rotation.z = THREE.MathUtils.lerp(
+            rootGroup.rotation.z,
+            -0.09 + Math.sin(t * 3.5) * 0.035,
+            dt * 10
+          );
+          const earPerkHigh = 0.44 + Math.abs(Math.sin(t * 7.5)) * 0.16;
+          activePose.leftEar.rotation.z = THREE.MathUtils.lerp(
+            activePose.leftEar.rotation.z,
+            earPerkHigh,
+            dt * 12
+          );
+          activePose.rightEar.rotation.z = THREE.MathUtils.lerp(
+            activePose.rightEar.rotation.z,
+            -earPerkHigh,
+            dt * 12
+          );
+          // Raise one arm high and wave side-to-side while other arm rests gently
+          activePose.leftArm.rotation.z = THREE.MathUtils.lerp(
+            activePose.leftArm.rotation.z,
+            2.15 + Math.sin(t * 13.0) * 0.42,
+            dt * 14
+          );
+          activePose.rightArm.rotation.z = THREE.MathUtils.lerp(
+            activePose.rightArm.rotation.z,
+            -0.16 + Math.sin(t * 3.2) * 0.06,
+            dt * 12
+          );
+          activePose.tail.rotation.y = Math.sin(t * 15.0) * 0.48;
+        } else {
+          // Animation 1: Cheerful bounce jump + double-arm happy wave!
+          rootGroup.position.y = Math.abs(Math.sin(t * 7.2)) * 0.15;
+          rootGroup.rotation.y = pointerYaw + Math.sin(t * 3.5) * 0.16;
+          rootGroup.rotation.z = Math.sin(t * 6.0) * 0.06;
+          const earHappy = 0.12 + Math.abs(Math.sin(t * 8.0)) * 0.16;
+          activePose.leftEar.rotation.z = earHappy;
+          activePose.rightEar.rotation.z = -earHappy;
+          activePose.leftArm.rotation.z = 0.85 + Math.sin(t * 11.0) * 0.35;
+          activePose.rightArm.rotation.z = -0.85 - Math.sin(t * 11.0) * 0.35;
+          activePose.tail.rotation.y = Math.sin(t * 14.0) * 0.45;
+        }
         haloMat.color.setHex(palette.halo);
-        haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, 0.28, dt * 6);
-        haloRing.scale.setScalar(1.02 + Math.sin(t * 6.0) * 0.06);
+        haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, 0.25, dt * 6);
+        haloRing.scale.setScalar(1.0 + Math.sin(t * 5.5) * 0.05);
       } else {
         // reminding
         rootGroup.position.y = Math.abs(Math.sin(t * 9.0)) * 0.2;
@@ -432,7 +472,9 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
   }, [height, compact]);
 
   const handleClick = () => {
-    pokeTimerRef.current = 1.4;
+    // Randomly choose between cheerful jump vs. single-arm high wave with perked ears!
+    pokeAnimRef.current = Math.random() < 0.5 ? 'wave' : 'jump';
+    pokeTimerRef.current = 2.4;
     onPoke?.();
   };
 

@@ -164,17 +164,26 @@ export function App() {
 
   const aiConnected = Boolean(getEffectiveLocalKey(soul) || cloudProxyReady);
 
-  // Persist states & sync theme to native Android top bar / reminder popup!
+  // Persist states & sync theme + Firebase couple config to native Android background service!
   useEffect(() => {
     saveSoul(soul);
-    if (typeof window !== 'undefined' && window.PochaccoAndroid?.setTheme) {
+    if (typeof window !== 'undefined' && window.PochaccoAndroid) {
       try {
-        window.PochaccoAndroid.setTheme(soul.theme);
+        window.PochaccoAndroid.setTheme?.(soul.theme);
+        window.PochaccoAndroid.syncCoupleConfig?.(
+          soul.firebaseDbUrl || '',
+          soul.coupleRoomCode || '',
+          activePerson,
+          Boolean(soul.coupleSyncEnabled),
+          soul.meName || '女朋友',
+          soul.partnerName || '男朋友',
+          soul.agentName || '帕恰恰'
+        );
       } catch {
         // ignore
       }
     }
-  }, [soul]);
+  }, [soul, activePerson]);
   useEffect(() => saveActivePerson(activePerson), [activePerson]);
   useEffect(() => saveMessages(messages), [messages]);
   useEffect(() => saveReminders(reminders), [reminders]);
@@ -253,11 +262,14 @@ export function App() {
             markPingSeen(ping.id);
             const senderDisplay = personLabelForViewer(ping.from, me, curSoul);
             const title = `${senderDisplay} 託${curSoul.agentName}對你說`;
-            sendPochaccoNotification(title, ping.text);
-            // Only show in-app dark toast on pure web browser (APK already shows native popup + 3s system notification!)
-            if (!window.PochaccoAndroid) {
-              setAlertBanner({ title, body: ping.text });
-              window.setTimeout(() => setAlertBanner(null), 3000);
+            // When native Android background sync is active, native service already fires popup/watch alert (no duplicates!)
+            const nativeHandlesAlert = Boolean(window.PochaccoAndroid?.isNativeSyncActive?.());
+            if (!nativeHandlesAlert) {
+              sendPochaccoNotification(title, ping.text);
+              if (!window.PochaccoAndroid) {
+                setAlertBanner({ title, body: ping.text });
+                window.setTimeout(() => setAlertBanner(null), 3000);
+              }
             }
             setTemporaryMood('reminding', 5500);
             setMessages((prev) => [
@@ -300,15 +312,20 @@ export function App() {
         }
 
         if (dueList.length > 0) {
+          const nativeHandlesAlert = Boolean(
+            syncOn && window.PochaccoAndroid?.isNativeSyncActive?.()
+          );
           dueList.forEach((item) => {
             localNotifiedRemIds.current.add(item.id);
             const who = targetLabelForViewer(item.target, curPerson, curSoul);
             const title = `${curSoul.agentName}提醒（給 ${who}）`;
             const body = item.title;
-            sendPochaccoNotification(title, body);
-            if (!window.PochaccoAndroid) {
-              setAlertBanner({ title, body });
-              window.setTimeout(() => setAlertBanner(null), 3000);
+            if (!nativeHandlesAlert) {
+              sendPochaccoNotification(title, body);
+              if (!window.PochaccoAndroid) {
+                setAlertBanner({ title, body });
+                window.setTimeout(() => setAlertBanner(null), 3000);
+              }
             }
             setTemporaryMood('reminding', 5500);
           });

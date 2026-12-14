@@ -26,6 +26,16 @@ declare global {
       getOverlayState?: () => string;
       setOverlayOption?: (key: string, enabled: boolean) => void;
       setTheme?: (theme: string) => void;
+      syncCoupleConfig?: (
+        dbUrl: string,
+        roomCode: string,
+        person: string,
+        enabled: boolean,
+        meName: string,
+        partnerName: string,
+        agentName: string
+      ) => void;
+      isNativeSyncActive?: () => boolean;
     };
     __onPochaccoVoiceResult?: (text: string, isFinal: boolean) => void;
     __onPochaccoVoiceState?: (listening: boolean, errorMsg?: string) => void;

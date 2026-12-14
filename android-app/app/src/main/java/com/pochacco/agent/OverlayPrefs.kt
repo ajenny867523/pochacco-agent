@@ -10,12 +10,32 @@ data class NativeThemePalette(
     val cardBg: Int
 )
 
+data class CoupleSyncConfig(
+    val dbUrl: String,
+    val roomCode: String,
+    val myRole: String, // "me" (girl) or "partner" (boy)
+    val enabled: Boolean,
+    val meName: String,
+    val partnerName: String,
+    val agentName: String
+)
+
 object OverlayPrefs {
     private const val PREF_NAME = "pochacco_overlay_prefs"
     private const val KEY_BUBBLE = "floating_bubble_enabled"
     private const val KEY_BOTTOM = "bottom_handle_enabled"
     private const val KEY_WAKE_WORD = "wake_word_enabled"
     private const val KEY_THEME = "pochacco_theme_preset"
+
+    private const val KEY_FB_URL = "couple_fb_url"
+    private const val KEY_FB_ROOM = "couple_fb_room"
+    private const val KEY_FB_ROLE = "couple_fb_role"
+    private const val KEY_FB_ENABLED = "couple_fb_enabled"
+    private const val KEY_ME_NAME = "couple_me_name"
+    private const val KEY_PARTNER_NAME = "couple_partner_name"
+    private const val KEY_AGENT_NAME = "couple_agent_name"
+    private const val KEY_SEEN_PINGS = "native_seen_pings"
+    private const val KEY_SEEN_REMS = "native_seen_rems"
 
     fun isBubbleEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -63,6 +83,60 @@ object OverlayPrefs {
             .edit()
             .putString(KEY_THEME, theme)
             .apply()
+    }
+
+    fun saveCoupleConfig(context: Context, cfg: CoupleSyncConfig) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FB_URL, cfg.dbUrl.trim().trimEnd('/'))
+            .putString(KEY_FB_ROOM, cfg.roomCode.trim())
+            .putString(KEY_FB_ROLE, if (cfg.myRole == "partner") "partner" else "me")
+            .putBoolean(KEY_FB_ENABLED, cfg.enabled)
+            .putString(KEY_ME_NAME, cfg.meName.ifBlank { "女朋友" })
+            .putString(KEY_PARTNER_NAME, cfg.partnerName.ifBlank { "男朋友" })
+            .putString(KEY_AGENT_NAME, cfg.agentName.ifBlank { "帕恰恰" })
+            .apply()
+    }
+
+    fun getCoupleConfig(context: Context): CoupleSyncConfig {
+        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return CoupleSyncConfig(
+            dbUrl = p.getString(KEY_FB_URL, "") ?: "",
+            roomCode = p.getString(KEY_FB_ROOM, "") ?: "",
+            myRole = p.getString(KEY_FB_ROLE, "me") ?: "me",
+            enabled = p.getBoolean(KEY_FB_ENABLED, false),
+            meName = p.getString(KEY_ME_NAME, "女朋友") ?: "女朋友",
+            partnerName = p.getString(KEY_PARTNER_NAME, "男朋友") ?: "男朋友",
+            agentName = p.getString(KEY_AGENT_NAME, "帕恰恰") ?: "帕恰恰"
+        )
+    }
+
+    fun hasSeenPing(context: Context, id: String): Boolean {
+        val set = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getStringSet(KEY_SEEN_PINGS, emptySet()) ?: emptySet()
+        return set.contains(id)
+    }
+
+    fun markPingSeen(context: Context, id: String) {
+        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val cur = (p.getStringSet(KEY_SEEN_PINGS, emptySet()) ?: emptySet()).toMutableSet()
+        cur.add(id)
+        val trimmed = if (cur.size > 120) cur.toList().takeLast(100).toSet() else cur
+        p.edit().putStringSet(KEY_SEEN_PINGS, trimmed).apply()
+    }
+
+    fun hasNotifiedReminder(context: Context, id: String): Boolean {
+        val set = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getStringSet(KEY_SEEN_REMS, emptySet()) ?: emptySet()
+        return set.contains(id)
+    }
+
+    fun markReminderNotified(context: Context, id: String) {
+        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val cur = (p.getStringSet(KEY_SEEN_REMS, emptySet()) ?: emptySet()).toMutableSet()
+        cur.add(id)
+        val trimmed = if (cur.size > 150) cur.toList().takeLast(120).toSet() else cur
+        p.edit().putStringSet(KEY_SEEN_REMS, trimmed).apply()
     }
 
     fun getPalette(context: Context): NativeThemePalette {
