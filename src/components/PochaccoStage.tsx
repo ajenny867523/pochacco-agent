@@ -392,7 +392,7 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
       <div ref={mountRef} className="pochacco-canvas-host" />
       {!loaded && (
         <div className="pochacco-loading-fallback">
-          <img src="./assets/pochacco-avatar.jpg" alt="帕恰狗" className="pochacco-fallback-img" />
+          <img src="./assets/pochacco-avatar.png" alt="帕恰狗" className="pochacco-fallback-img" />
         </div>
       )}
     </div>

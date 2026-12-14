@@ -284,7 +284,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               <div key={msg.id} className={`chat-row ${msg.role}`}>
                 {msg.role === 'assistant' && (
                   <img
-                    src="./assets/pochacco-avatar.jpg"
+                    src="./assets/pochacco-avatar.png"
                     alt={soul.agentName}
                     className="chat-mini-avatar"
                   />
@@ -370,7 +370,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             {isThinking && (
               <div className="chat-row assistant">
                 <img
-                  src="./assets/pochacco-avatar.jpg"
+                  src="./assets/pochacco-avatar.png"
                   alt={soul.agentName}
                   className="chat-mini-avatar"
                 />

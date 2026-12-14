@@ -76,8 +76,8 @@ export async function sendPochaccoNotification(title: string, body: string): Pro
 
   const options: NotificationOptions & { vibrate?: number[] } = {
     body,
-    icon: './assets/pochacco-avatar.jpg',
-    badge: './assets/pochacco-avatar.jpg',
+    icon: './assets/icon-192.png',
+    badge: './assets/icon-192.png',
     tag: `pochacco-reminder-${Date.now()}`,
     vibrate: [200, 100, 200, 100, 280],
     requireInteraction: true,

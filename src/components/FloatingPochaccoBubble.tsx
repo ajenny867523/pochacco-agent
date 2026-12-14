@@ -113,7 +113,7 @@ export const FloatingPochaccoBubble: React.FC<FloatingPochaccoBubbleProps> = ({
     >
       <span className="floating-bubble-ring" />
       <img
-        src="./assets/pochacco-avatar.jpg"
+        src="./assets/pochacco-avatar.png"
         alt={agentName}
         className="floating-bubble-avatar"
         draggable={false}

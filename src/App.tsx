@@ -399,7 +399,7 @@ export function App() {
     return (
       <div className={`app-shell theme-${soul.theme}`}>
         <div className="pin-lock-screen">
-          <img src="./assets/pochacco-avatar.jpg" alt={soul.agentName} className="pin-avatar" />
+          <img src="./assets/pochacco-avatar.png" alt={soul.agentName} className="pin-avatar" />
           <h1>{soul.agentName} 的私密小窩</h1>
           <p>請輸入你們兩人的 4 碼專屬密碼</p>
           <form onSubmit={handlePinSubmit} className="pin-form">
@@ -430,7 +430,7 @@ export function App() {
       {/* In-app Notification Toast (mirrors Galaxy Watch / Android notification) */}
       {alertBanner && (
         <div className="watch-alert-toast" onClick={() => setAlertBanner(null)}>
-          <img src="./assets/pochacco-avatar.jpg" alt="" className="toast-avatar" />
+          <img src="./assets/pochacco-avatar.png" alt="" className="toast-avatar" />
           <div className="toast-text">
             <strong>{alertBanner.title}</strong>
             <span>{alertBanner.body}</span>
@@ -576,7 +576,7 @@ export function App() {
           onClick={() => setPopupMode('bottom')}
         >
           <div className="dock-pochacco-peek">
-            <img src="./assets/pochacco-avatar.jpg" alt={soul.agentName} />
+            <img src="./assets/pochacco-avatar.png" alt={soul.agentName} />
           </div>
           <div className="dock-label">
             <strong>呼叫 {soul.agentName}</strong>
