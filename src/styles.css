@@ -651,12 +651,15 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .mode-dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .mode-dot.is-live {
@@ -672,6 +675,7 @@ select {
 .agent-title {
   font-size: 15px;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .agent-badge {
@@ -682,6 +686,22 @@ select {
   background: rgba(255, 255, 255, 0.85);
   color: var(--accent-deep);
   border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.my-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .sync-badge {

@@ -46,7 +46,8 @@ import {
   checkCloudProxyAvailable,
   formatTimeLabel,
   getEffectiveLocalKey,
-  targetLabel,
+  personLabelForViewer,
+  targetLabelForViewer,
 } from './services/ai';
 import {
   loadSeenPingIds,
@@ -244,13 +245,14 @@ export function App() {
                 !seen.has(p.id) &&
                 p.from !== me &&
                 (p.to === me || p.to === 'both') &&
-                now - p.createdAt < 10 * 60_000
+                now - p.createdAt < 30 * 60_000
             )
             .sort((a, b) => a.createdAt - b.createdAt);
 
           for (const ping of incoming) {
             markPingSeen(ping.id);
-            const title = `💕 ${ping.fromName} 託${curSoul.agentName}對你說`;
+            const senderDisplay = personLabelForViewer(ping.from, me, curSoul);
+            const title = `💕 ${senderDisplay} 託${curSoul.agentName}對你說`;
             sendPochaccoNotification(title, ping.text);
             setAlertBanner({ title, body: ping.text });
             setTemporaryMood('reminding', 5500);
@@ -259,7 +261,7 @@ export function App() {
               {
                 id: `ping-msg-${ping.id}`,
                 role: 'assistant',
-                text: `💌 ${ping.fromName} 剛剛託我傳話給你：\n「${ping.text}」💕`,
+                text: `💌 ${senderDisplay} 剛剛託我傳話給你：\n「${ping.text}」💕`,
                 timestamp: ping.createdAt,
               },
             ]);
@@ -296,7 +298,7 @@ export function App() {
         if (dueList.length > 0) {
           dueList.forEach((item) => {
             localNotifiedRemIds.current.add(item.id);
-            const who = targetLabel(item.target, curSoul);
+            const who = targetLabelForViewer(item.target, curPerson, curSoul);
             const title = `🐶 ${curSoul.agentName}提醒（給 ${who}）`;
             const body = item.title;
             sendPochaccoNotification(title, body);
@@ -396,6 +398,53 @@ export function App() {
     };
   }, []);
 
+  const sendPingNow = async (to: ReminderTarget, text: string): Promise<boolean> => {
+    const senderName =
+      activePerson === 'me'
+        ? soul.meName && soul.meName !== '我'
+          ? soul.meName
+          : '女朋友'
+        : soul.partnerName && soul.partnerName !== '我'
+        ? soul.partnerName
+        : '男朋友';
+
+    const ping: CouplePing = {
+      id: `ping-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      from: activePerson,
+      fromName: senderName,
+      to,
+      text,
+      createdAt: Date.now(),
+    };
+    markPingSeen(ping.id);
+
+    if (!isCoupleSyncConfigured) {
+      setAlertBanner({
+        title: '💕 尚未連線兩人房間',
+        body: '請先點右上角「設定」填好免費 Firebase 網址與房號喔！',
+      });
+      window.setTimeout(() => setAlertBanner(null), 4200);
+      return false;
+    }
+
+    const sent = await sendCouplePingToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, ping);
+    if (sent) {
+      setAlertBanner({
+        title: '💌 傳情已送出！',
+        body: `「${ping.text}」正在飛往 ${targetLabelForViewer(ping.to, activePerson, soul)} 的手機囉～`,
+      });
+      window.setTimeout(() => setAlertBanner(null), 3500);
+    } else {
+      setAlertBanner({
+        title: '⚠️ 傳送失敗',
+        body: '請檢查網路或到設定測試 Firebase 連線喔！',
+      });
+      window.setTimeout(() => setAlertBanner(null), 3500);
+    }
+    setTemporaryMood('happy', 2600);
+    return sent;
+  };
+
   const handleConfirmAction = async (messageId: string) => {
     const targetMsg = messages.find((m) => m.id === messageId);
     if (!targetMsg?.action || targetMsg.action.status !== 'pending') return;
@@ -403,40 +452,7 @@ export function App() {
     const act = targetMsg.action;
 
     if (act.type === 'send_ping' && act.pingDraft) {
-      const senderName = activePerson === 'me' ? soul.meName : soul.partnerName;
-      const ping: CouplePing = {
-        id: `ping-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        from: activePerson,
-        fromName: senderName,
-        to: act.pingDraft.to,
-        text: act.pingDraft.text,
-        createdAt: Date.now(),
-      };
-      markPingSeen(ping.id);
-
-      if (isCoupleSyncConfigured) {
-        const sent = await sendCouplePingToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, ping);
-        if (sent) {
-          setAlertBanner({
-            title: '💌 傳情已送出！',
-            body: `「${ping.text}」正在飛往${targetLabel(ping.to, soul)}的手機囉～`,
-          });
-          window.setTimeout(() => setAlertBanner(null), 3500);
-        } else {
-          setAlertBanner({
-            title: '⚠️ 傳送失敗',
-            body: '請檢查網路或到設定測試 Firebase 連線喔！',
-          });
-          window.setTimeout(() => setAlertBanner(null), 3500);
-        }
-      } else {
-        setAlertBanner({
-          title: '💕 尚未連線兩人房間',
-          body: '請先點右上角「設定」填好免費 Firebase 網址與房號，對方手機就能收到囉！',
-        });
-        window.setTimeout(() => setAlertBanner(null), 4200);
-      }
-      setTemporaryMood('happy', 2600);
+      await sendPingNow(act.pingDraft.to, act.pingDraft.text);
     } else if (act.type === 'create_reminder' && act.reminderDraft) {
       if (notifyPerm === 'default') {
         const perm = await requestNotificationPermission();
@@ -741,6 +757,9 @@ export function App() {
             cloudProxyReady={cloudProxyReady}
             onChangePerson={setActivePerson}
             onUpdateSoul={handleUpdateSoul}
+            onSendTestPing={() =>
+              sendPingNow(activePerson === 'me' ? 'partner' : 'me', '愛你！💕')
+            }
             onRequestNotify={handleRequestNotify}
             onClearChat={handleClearChat}
             onClose={() => setShowSettings(false)}
@@ -882,7 +901,7 @@ export function App() {
               <div className="next-rem-title">{activeReminders[0].title}</div>
               <div className="next-rem-meta">
                 {formatTimeLabel(activeReminders[0].triggerAt)} · 給{' '}
-                {targetLabel(activeReminders[0].target, soul)}
+                {targetLabelForViewer(activeReminders[0].target, activePerson, soul)}
               </div>
             </div>
           ) : (
@@ -1002,6 +1021,9 @@ export function App() {
           cloudProxyReady={cloudProxyReady}
           onChangePerson={setActivePerson}
           onUpdateSoul={handleUpdateSoul}
+          onSendTestPing={() =>
+            sendPingNow(activePerson === 'me' ? 'partner' : 'me', '愛你！💕')
+          }
           onRequestNotify={handleRequestNotify}
           onClearChat={handleClearChat}
           onClose={() => setShowSettings(false)}

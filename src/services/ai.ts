@@ -115,9 +115,43 @@ export function formatTimeLabel(ts: number): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
 }
 
+/**
+ * Perspective-aware display name:
+ * - On girlfriend's phone (viewer = 'me'): 'me' -> '👩 我', 'partner' -> '🧑 男朋友' (or custom partnerName)
+ * - On boyfriend's phone (viewer = 'partner'): 'partner' -> '🧑 我', 'me' -> '👩 女朋友' (or custom meName)
+ */
+export function personLabelForViewer(
+  person: PersonId,
+  viewer: PersonId,
+  soul: SoulConfig
+): string {
+  const emoji = person === 'me' ? '👩' : '🧑';
+  if (person === viewer) return `${emoji} 我`;
+  const otherName =
+    person === 'me'
+      ? soul.meName && soul.meName !== '我'
+        ? soul.meName
+        : '女朋友'
+      : soul.partnerName && soul.partnerName !== '我'
+      ? soul.partnerName
+      : '男朋友';
+  return `${emoji} ${otherName}`;
+}
+
+export function targetLabelForViewer(
+  target: ReminderTarget,
+  viewer: PersonId,
+  soul: SoulConfig
+): string {
+  if (target === 'both') return '💕 兩個人';
+  return personLabelForViewer(target, viewer, soul);
+}
+
 export function targetLabel(target: ReminderTarget, soul: SoulConfig): string {
-  if (target === 'both') return `${soul.meName}＆${soul.partnerName}`;
-  return target === 'me' ? soul.meName : soul.partnerName;
+  if (target === 'both') return '兩個人';
+  const girl = soul.meName && soul.meName !== '我' ? soul.meName : '女朋友';
+  const boy = soul.partnerName && soul.partnerName !== '我' ? soul.partnerName : '男朋友';
+  return target === 'me' ? girl : boy;
 }
 
 function detectTarget(input: string, activePerson: PersonId, soul: SoulConfig): ReminderTarget {
@@ -238,36 +272,31 @@ export function parseCouplePing(
 ): PendingAction['pingDraft'] | null {
   const defaultOther: ReminderTarget = activePerson === 'me' ? 'partner' : 'me';
 
-  // Pattern A: 傳「XXX」給(我女朋友|男朋友|他|她|...)
+  const resolveTarget = (rawTarget: string): ReminderTarget => {
+    if (/兩個人|我們/.test(rawTarget)) return 'both';
+    if (/女朋友|女友|老婆|女生/.test(rawTarget)) return 'me';
+    if (/男朋友|男友|老公|男生/.test(rawTarget)) return 'partner';
+    if (soul.meName && soul.meName !== '我' && rawTarget.includes(soul.meName)) return 'me';
+    if (soul.partnerName && soul.partnerName !== '我' && rawTarget.includes(soul.partnerName)) {
+      return 'partner';
+    }
+    return defaultOther;
+  };
+
+  // Pattern A: (anything)... 傳(送/訊息)「XXX」給(我女朋友|我男朋友|他|她|...)
   const p1 = input.match(
-    /^(?:請)?(?:幫我)?(?:傳送|傳訊息|傳訊|傳|發送|發|送)(?:個|一句)?[「『"'\s]*(.+?)[」』"'\s]*給\s*(?:我(?:的)?)?(女朋友|女友|老婆|男朋友|男友|老公|他|她|對方|寶貝|兩個人|我們|[^\s，,。！!]+)/
+    /(?:傳送|傳訊息|傳訊|傳|發送|發|送)(?:個|一句)?[「『"'\s]*(.+?)[」』"'\s]*給\s*(?:我(?:的)?)?(女朋友|女友|老婆|男朋友|男友|老公|女生|男生|他|她|對方|寶貝|兩個人|我們|[^\s，,。！!]+)/
   );
-  if (p1 && p1[1].trim()) {
-    const rawTarget = p1[2];
-    const to: ReminderTarget = /兩個人|我們/.test(rawTarget)
-      ? 'both'
-      : /女朋友|女友|老婆/.test(rawTarget) || (soul.meName && rawTarget.includes(soul.meName))
-      ? 'me'
-      : /男朋友|男友|老公/.test(rawTarget) || (soul.partnerName && rawTarget.includes(soul.partnerName))
-      ? 'partner'
-      : defaultOther;
-    return { to, text: p1[1].trim() };
+  if (p1 && p1[1].trim() && !/提醒|鬧鐘/.test(input)) {
+    return { to: resolveTarget(p1[2]), text: p1[1].trim() };
   }
 
   // Pattern B: 跟(女朋友|男朋友|他|她)說「XXX」 / 傳訊給他：XXX / 密他：XXX
   const p2 = input.match(
-    /^(?:請)?(?:幫我)?(?:跟|對|向|傳訊給|傳訊息給|密|告訴)\s*(?:我(?:的)?)?(女朋友|女友|老婆|男朋友|男友|老公|他|她|對方|寶貝|[^\s，,：:]+)\s*(?:說|講|[：:])\s*[「『"'\s]*(.+?)[」』"'\s]*$/
+    /(?:跟|對|向|傳訊給|傳訊息給|密|告訴)\s*(?:我(?:的)?)?(女朋友|女友|老婆|男朋友|男友|老公|女生|男生|他|她|對方|寶貝|[^\s，,：:]+)\s*(?:說|講|[：:])\s*[「『"'\s]*(.+?)[」』"'\s]*$/
   );
-  if (p2 && p2[2].trim()) {
-    const rawTarget = p2[1];
-    const to: ReminderTarget = /兩個人|我們/.test(rawTarget)
-      ? 'both'
-      : /女朋友|女友|老婆/.test(rawTarget) || (soul.meName && rawTarget.includes(soul.meName))
-      ? 'me'
-      : /男朋友|男友|老公/.test(rawTarget) || (soul.partnerName && rawTarget.includes(soul.partnerName))
-      ? 'partner'
-      : defaultOther;
-    return { to, text: p2[2].trim() };
+  if (p2 && p2[2].trim() && !/提醒|鬧鐘/.test(input)) {
+    return { to: resolveTarget(p2[1]), text: p2[2].trim() };
   }
 
   return null;
@@ -646,7 +675,7 @@ export async function askPochacco(params: {
   // Super Token-Saver Fast-Path: handle love pings, reminders & memories locally with 0 API tokens!
   const { greet: fastGreet, end: fastEnd } = tonePrefix(soul, activePerson);
   if (pingDraft && localAction) {
-    const who = targetLabel(pingDraft.to, soul);
+    const who = targetLabelForViewer(pingDraft.to, activePerson, soul);
     const syncHint =
       soul.coupleSyncEnabled && soul.firebaseDbUrl && soul.coupleRoomCode
         ? `按下確認後，1 秒內「${who}」的手機正中間就會跳出大隻帕恰恰傳情喔！`
@@ -659,7 +688,7 @@ export async function askPochacco(params: {
     };
   }
   if (reminderDraft && localAction) {
-    const who = targetLabel(reminderDraft.target, soul);
+    const who = targetLabelForViewer(reminderDraft.target, activePerson, soul);
     return {
       text: `${fastGreet}我幫你整理好提醒囉（本機秒處理，0 Token）！時間到手機正中間跟三星手錶都會通知「${who}」～確認沒問題就點下方按鈕吧！${fastEnd}`,
       action: localAction,

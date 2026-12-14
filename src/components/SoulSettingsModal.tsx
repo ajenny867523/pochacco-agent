@@ -30,6 +30,7 @@ interface SoulSettingsModalProps {
   cloudProxyReady: boolean;
   onChangePerson: (p: PersonId) => void;
   onUpdateSoul: (patch: Partial<SoulConfig>) => void;
+  onSendTestPing: () => Promise<boolean>;
   onRequestNotify: () => void;
   onClearChat: () => void;
   onClose: () => void;
@@ -50,6 +51,7 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
   cloudProxyReady,
   onChangePerson,
   onUpdateSoul,
+  onSendTestPing,
   onRequestNotify,
   onClearChat,
   onClose,
@@ -60,6 +62,21 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [testingFb, setTestingFb] = useState(false);
   const [fbResult, setFbResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [sendingPing, setSendingPing] = useState(false);
+
+  const handleTestPingClick = async () => {
+    setSendingPing(true);
+    const ok = await onSendTestPing();
+    setSendingPing(false);
+    setFbResult(
+      ok
+        ? {
+            ok: true,
+            message: `已傳送測試愛心給「${activePerson === 'me' ? '🧑 男生手機' : '👩 女生手機'}」！請確認對方手機設定已選另一邊的身分喔 💕`,
+          }
+        : { ok: false, message: '傳送失敗，請先點「測試並連線」確認 Firebase 狀態' }
+    );
+  };
   const [availableModels, setAvailableModels] = useState<AvailableModelInfo[]>([
     { id: 'gemini-3.5-flash-lite', displayName: 'gemini-3.5-flash-lite（官方免費推薦）' },
   ]);
@@ -229,13 +246,13 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
             </label>
 
             <div className="field-custom-wrap">
-              <span>這支手機是誰的？（決定誰會收到對方傳來的提醒與愛心！）</span>
+              <span>這支手機是誰的？（兩支手機請務必各選不同邊！）</span>
               <CustomSelect
-                title="選擇這支手機的使用者"
+                title="選擇這支手機的身分"
                 value={activePerson}
                 options={[
-                  { value: 'me', label: `👩 這支是「${soul.meName}」的手機` },
-                  { value: 'partner', label: `🧑 這支是「${soul.partnerName}」的手機` },
+                  { value: 'me', label: `👩 女生手機（顯示 👩 我，對方看到「${soul.meName || '女朋友'}」）` },
+                  { value: 'partner', label: `🧑 男生手機（顯示 🧑 我，對方看到「${soul.partnerName || '男朋友'}」）` },
                 ]}
                 onChange={(v) => onChangePerson(v as PersonId)}
               />
@@ -284,6 +301,20 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
               </div>
             )}
 
+            {soul.coupleSyncEnabled && soul.firebaseDbUrl && soul.coupleRoomCode && (
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                style={{ justifyContent: 'center', padding: '10px 12px' }}
+                onClick={handleTestPingClick}
+                disabled={sendingPing}
+              >
+                {sendingPing
+                  ? '傳送中...'
+                  : `💌 立刻傳一顆「愛你」測試給 ${activePerson === 'me' ? '🧑 男生手機' : '👩 女生手機'}`}
+              </button>
+            )}
+
             <button
               type="button"
               className="link-btn"
@@ -326,19 +357,21 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
 
             <div className="field-grid">
               <label>
-                <span>我的暱稱</span>
+                <span>👩 女生稱呼（男生手機看到）</span>
                 <input
                   type="text"
                   value={soul.meName}
                   onChange={(e) => onUpdateSoul({ meName: e.target.value })}
+                  placeholder="女朋友"
                 />
               </label>
               <label>
-                <span>男朋友暱稱</span>
+                <span>🧑 男生稱呼（女生手機看到）</span>
                 <input
                   type="text"
                   value={soul.partnerName}
                   onChange={(e) => onUpdateSoul({ partnerName: e.target.value })}
+                  placeholder="男朋友"
                 />
               </label>
             </div>

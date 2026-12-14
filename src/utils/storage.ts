@@ -14,7 +14,7 @@ export const DEFAULT_SOUL: SoulConfig = {
   catchphrase: '汪！交給我處理～',
   theme: 'coral',
   defaultPose: 'sit',
-  meName: '我',
+  meName: '女朋友',
   partnerName: '男朋友',
   floatingBubbleEnabled: true,
   bottomSheetEnabled: true,
@@ -80,6 +80,10 @@ export function loadSoul(): SoulConfig {
   }
   if (!Array.isArray(merged.customMemoryCategories)) {
     merged.customMemoryCategories = [];
+  }
+  // Normalize legacy '我' meName to '女朋友' so boyfriend's phone displays "女朋友" cleanly
+  if (merged.meName === '我') {
+    merged.meName = '女朋友';
   }
   return merged;
 }

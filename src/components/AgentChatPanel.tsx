@@ -26,7 +26,11 @@ import {
   ReminderTarget,
   SoulConfig,
 } from '../types';
-import { formatTimeLabel, targetLabel } from '../services/ai';
+import {
+  formatTimeLabel,
+  personLabelForViewer,
+  targetLabelForViewer,
+} from '../services/ai';
 import { PochaccoStage } from './PochaccoStage';
 import { CustomSelect } from './CustomSelect';
 import { DateTimePickerModal } from './DateTimePickerModal';
@@ -166,7 +170,11 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [remPreset, setRemPreset] = useState('rel_10');
   const [remTimestamp, setRemTimestamp] = useState<number>(() => Date.now() + 10 * 60_000);
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [remTarget, setRemTarget] = useState<ReminderTarget>('me');
+  const [remTarget, setRemTarget] = useState<ReminderTarget>(activePerson);
+
+  useEffect(() => {
+    setRemTarget(activePerson);
+  }, [activePerson]);
 
   // Manual memory form + custom categories
   const allCategories: MemoryCategoryDef[] = [
@@ -339,11 +347,20 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     setShowAddCat(false);
   };
 
-  const otherLabel = activePerson === 'me' ? soul.partnerName : soul.meName;
+  const otherRole: PersonId = activePerson === 'me' ? 'partner' : 'me';
+  const otherPlainName =
+    otherRole === 'me'
+      ? soul.meName && soul.meName !== '我'
+        ? soul.meName
+        : '女朋友'
+      : soul.partnerName && soul.partnerName !== '我'
+      ? soul.partnerName
+      : '男朋友';
+
   const quickPrompts = [
-    `傳愛你給${otherLabel}`,
+    `傳愛你給${otherPlainName}`,
     '10秒後提醒我測手錶',
-    `明天早上8點提醒${otherLabel}帶傘`,
+    `明天早上8點提醒${otherPlainName}帶傘`,
     '今天台北天氣如何',
   ];
 
@@ -366,26 +383,17 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             <span className="agent-badge">
               {aiConnected ? 'Gemini AI' : '免 Key 體驗'}
             </span>
-            {coupleSynced && <span className="agent-badge sync-badge">💕 雙人同步</span>}
           </div>
 
           <div className="agent-header-actions">
-            <div className="person-switch" title="切換目前說話的人">
-              <button
-                type="button"
-                className={activePerson === 'me' ? 'active' : ''}
-                onClick={() => onChangePerson('me')}
-              >
-                {soul.meName}
-              </button>
-              <button
-                type="button"
-                className={activePerson === 'partner' ? 'active' : ''}
-                onClick={() => onChangePerson('partner')}
-              >
-                {soul.partnerName}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="my-role-pill"
+              onClick={onOpenSettings}
+              title="點此進入設定更改手機身分或同步設定"
+            >
+              {activePerson === 'me' ? '👩 我' : '🧑 我'}
+            </button>
             <button type="button" className="icon-btn" onClick={onOpenSettings} aria-label="設定">
               <Settings size={17} />
             </button>
@@ -463,7 +471,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                 <div className="chat-bubble-col">
                   {msg.role === 'user' && msg.sender && (
                     <span className="chat-sender-tag">
-                      {msg.sender === 'me' ? soul.meName : soul.partnerName}
+                      {personLabelForViewer(msg.sender, activePerson, soul)}
                     </span>
                   )}
                   <div className={`chat-bubble ${msg.role}`}>
@@ -509,7 +517,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                         <div className="sentinel-details">
                           <div className="sentinel-main">「{msg.action.pingDraft.text}」</div>
                           <div className="sentinel-meta">
-                            <span>送給：{targetLabel(msg.action.pingDraft.to, soul)}</span>
+                            <span>送給：{targetLabelForViewer(msg.action.pingDraft.to, activePerson, soul)}</span>
                             <span>對方手機正中間會跳出大帕恰恰！</span>
                           </div>
                         </div>
@@ -523,7 +531,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                               <Clock size={12} /> {formatTimeLabel(msg.action.reminderDraft.triggerAt)}
                             </span>
                             <span>
-                              對象：{targetLabel(msg.action.reminderDraft.target, soul)}
+                              對象：{targetLabelForViewer(msg.action.reminderDraft.target, activePerson, soul)}
                             </span>
                           </div>
                         </div>
@@ -652,11 +660,19 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               <CustomSelect
                 title="選擇提醒對象"
                 value={remTarget}
-                options={[
-                  { value: 'me', label: `給 ${soul.meName}` },
-                  { value: 'partner', label: `給 ${soul.partnerName}` },
-                  { value: 'both', label: '給兩個人' },
-                ]}
+                options={
+                  activePerson === 'me'
+                    ? [
+                        { value: 'me', label: '👩 給我' },
+                        { value: 'partner', label: `🧑 給${otherPlainName}` },
+                        { value: 'both', label: '💕 給兩個人' },
+                      ]
+                    : [
+                        { value: 'partner', label: '🧑 給我' },
+                        { value: 'me', label: `👩 給${otherPlainName}` },
+                        { value: 'both', label: '💕 給兩個人' },
+                      ]
+                }
                 onChange={(v) => setRemTarget(v as ReminderTarget)}
               />
             </div>
@@ -701,7 +717,9 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                     <div className="item-title">{r.title}</div>
                     <div className="item-sub">
                       <span>{formatTimeLabel(r.triggerAt)}</span>
-                      <span className="pill-target">{targetLabel(r.target, soul)}</span>
+                      <span className="pill-target">
+                        {targetLabelForViewer(r.target, activePerson, soul)}
+                      </span>
                     </div>
                   </div>
                   <button
@@ -840,7 +858,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                     <div className="item-info">
                       <div className="item-sub">
                         <span className="pill-cat">{categoryLabelOf(m.category)}</span>
-                        <span>由 {m.createdBy === 'me' ? soul.meName : soul.partnerName} 記錄</span>
+                        <span>由 {personLabelForViewer(m.createdBy, activePerson, soul)} 記錄</span>
                       </div>
                       <div className="item-title">{m.content}</div>
                     </div>
