@@ -74,6 +74,14 @@ select {
   align-items: center;
 }
 
+.app-shell.embed-shell {
+  background: transparent;
+}
+
+.app-shell.embed-shell .agent-panel {
+  border-radius: 24px;
+}
+
 /* Home Hub (Samsung-like cozy screen behind popups) */
 .home-hub {
   width: 100%;

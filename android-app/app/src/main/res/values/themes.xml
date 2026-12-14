@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.PochaccoAgent" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="colorPrimary">@color/pochacco_coral</item>
+        <item name="colorPrimaryVariant">@color/pochacco_coral_dark</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="android:statusBarColor">@color/pochacco_cream</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

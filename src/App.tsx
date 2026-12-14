@@ -63,7 +63,17 @@ export function App() {
   const [reminders, setReminders] = useState<ReminderItem[]>(() => loadReminders());
   const [memories, setMemories] = useState<MemoryItem[]>(() => loadMemories());
 
-  const [popupMode, setPopupMode] = useState<ActivePopupMode>('bottom');
+  const embedMode = useMemo<'none' | 'bottom' | 'bubble'>(() => {
+    if (typeof window === 'undefined') return 'none';
+    const param = new URLSearchParams(window.location.search).get('embed');
+    if (param === 'bubble') return 'bubble';
+    if (param === 'bottom') return 'bottom';
+    return 'none';
+  }, []);
+
+  const [popupMode, setPopupMode] = useState<ActivePopupMode>(() =>
+    embedMode === 'bubble' ? 'bubble' : 'bottom'
+  );
   const [showSettings, setShowSettings] = useState(false);
   const [mood, setMood] = useState<PochaccoMood>('idle');
   const [isThinking, setIsThinking] = useState(false);
@@ -421,6 +431,64 @@ export function App() {
           </form>
           {pinError && <span className="pin-error">密碼不對喔，再試一次！</span>}
         </div>
+      </div>
+    );
+  }
+
+  // When embedded inside the native Android APK floating window, render ONLY the crisp chat panel!
+  if (embedMode !== 'none') {
+    return (
+      <div className={`app-shell embed-shell theme-${soul.theme}`}>
+        {alertBanner && (
+          <div className="watch-alert-toast" onClick={() => setAlertBanner(null)}>
+            <img src="./assets/pochacco-avatar.png" alt="" className="toast-avatar" />
+            <div className="toast-text">
+              <strong>{alertBanner.title}</strong>
+              <span>{alertBanner.body}</span>
+            </div>
+          </div>
+        )}
+
+        <AgentChatPanel
+          variant={embedMode}
+          soul={soul}
+          aiConnected={aiConnected}
+          activePerson={activePerson}
+          mood={mood}
+          messages={messages}
+          reminders={reminders}
+          memories={memories}
+          isThinking={isThinking}
+          onChangePerson={setActivePerson}
+          onSendMessage={handleSendMessage}
+          onConfirmAction={handleConfirmAction}
+          onCancelAction={handleCancelAction}
+          onAddManualReminder={handleAddManualReminder}
+          onToggleReminderDone={handleToggleReminderDone}
+          onDeleteReminder={handleDeleteReminder}
+          onTestWatchReminder={handleTestWatchReminder}
+          onAddMemory={handleAddMemory}
+          onDeleteMemory={handleDeleteMemory}
+          onPokePochacco={() => setTemporaryMood('happy', 1600)}
+          onOpenSettings={() => setShowSettings(true)}
+          onClose={() => {
+            if (window.PochaccoAndroid?.closeOverlay) {
+              window.PochaccoAndroid.closeOverlay();
+            }
+          }}
+        />
+
+        {showSettings && (
+          <SoulSettingsModal
+            soul={soul}
+            notifyPermission={notifyPerm}
+            cloudProxyReady={cloudProxyReady}
+            onUpdateSoul={handleUpdateSoul}
+            onRequestNotify={handleRequestNotify}
+            onClearChat={handleClearChat}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
       </div>
     );
   }

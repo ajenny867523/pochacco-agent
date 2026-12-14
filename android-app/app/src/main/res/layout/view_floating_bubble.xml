@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="76dp"
+    android:layout_height="76dp"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:padding="4dp">
+
+    <!-- Pure transparent-background Pochacco floating right over the wallpaper & apps! -->
+    <ImageView
+        android:id="@+id/imgFloatingPochacco"
+        android:layout_width="68dp"
+        android:layout_height="68dp"
+        android:layout_gravity="center"
+        android:contentDescription="@string/app_name"
+        android:elevation="8dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/pochacco_avatar" />
+</FrameLayout>

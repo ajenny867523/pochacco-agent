@@ -56,8 +56,28 @@ export function playCuteChime() {
   }
 }
 
+declare global {
+  interface Window {
+    PochaccoAndroid?: {
+      closeOverlay?: () => void;
+      notifyReminder?: (title: string, body: string) => void;
+      openSettingsActivity?: () => void;
+    };
+  }
+}
+
 export async function sendPochaccoNotification(title: string, body: string): Promise<boolean> {
   playCuteChime();
+
+  // If running inside our native Android APK overlay, fire native Android notification (100% Galaxy Watch sync!)
+  if (typeof window !== 'undefined' && window.PochaccoAndroid?.notifyReminder) {
+    try {
+      window.PochaccoAndroid.notifyReminder(title, body);
+      return true;
+    } catch {
+      // fall through to web notifications
+    }
+  }
 
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     try {
