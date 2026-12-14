@@ -32,6 +32,9 @@ export interface SoulConfig {
   geminiModel: string;
   enableWebSearch: boolean;
   customMemoryCategories: MemoryCategoryDef[];
+  firebaseDbUrl: string;
+  coupleRoomCode: string;
+  coupleSyncEnabled: boolean;
   estimatedTokensUsed: number;
 }
 
@@ -54,9 +57,18 @@ export interface MemoryItem {
   createdAt: number;
 }
 
+export interface CouplePing {
+  id: string;
+  from: PersonId;
+  fromName: string;
+  to: ReminderTarget;
+  text: string;
+  createdAt: number;
+}
+
 export interface PendingAction {
   id: string;
-  type: 'create_reminder' | 'save_memory';
+  type: 'create_reminder' | 'save_memory' | 'send_ping';
   status: 'pending' | 'confirmed' | 'cancelled';
   reminderDraft?: {
     title: string;
@@ -64,8 +76,12 @@ export interface PendingAction {
     target: ReminderTarget;
   };
   memoryDraft?: {
-    category: MemoryItem['category'];
+    category: string;
     content: string;
+  };
+  pingDraft?: {
+    to: ReminderTarget;
+    text: string;
   };
 }
 

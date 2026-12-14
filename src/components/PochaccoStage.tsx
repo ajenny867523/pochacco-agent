@@ -303,9 +303,20 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
 
     const clock = new THREE.Clock();
     let rafId = 0;
+    let overlayVisible = true;
+
+    const prevVisHandler = window.__onPochaccoOverlayVisible;
+    window.__onPochaccoOverlayVisible = (vis: boolean) => {
+      overlayVisible = vis;
+      prevVisHandler?.(vis);
+    };
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      if (document.hidden || !overlayVisible) {
+        clock.getDelta();
+        return;
+      }
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
 
@@ -407,6 +418,7 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
 
     return () => {
       mounted = false;
+      window.__onPochaccoOverlayVisible = prevVisHandler;
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);

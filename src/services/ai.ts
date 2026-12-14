@@ -231,6 +231,48 @@ export function parseChineseReminder(
   return { title, triggerAt, target };
 }
 
+export function parseCouplePing(
+  input: string,
+  activePerson: PersonId,
+  soul: SoulConfig
+): PendingAction['pingDraft'] | null {
+  const defaultOther: ReminderTarget = activePerson === 'me' ? 'partner' : 'me';
+
+  // Pattern A: 傳「XXX」給(我女朋友|男朋友|他|她|...)
+  const p1 = input.match(
+    /^(?:請)?(?:幫我)?(?:傳送|傳訊息|傳訊|傳|發送|發|送)(?:個|一句)?[「『"'\s]*(.+?)[」』"'\s]*給\s*(?:我(?:的)?)?(女朋友|女友|老婆|男朋友|男友|老公|他|她|對方|寶貝|兩個人|我們|[^\s，,。！!]+)/
+  );
+  if (p1 && p1[1].trim()) {
+    const rawTarget = p1[2];
+    const to: ReminderTarget = /兩個人|我們/.test(rawTarget)
+      ? 'both'
+      : /女朋友|女友|老婆/.test(rawTarget) || (soul.meName && rawTarget.includes(soul.meName))
+      ? 'me'
+      : /男朋友|男友|老公/.test(rawTarget) || (soul.partnerName && rawTarget.includes(soul.partnerName))
+      ? 'partner'
+      : defaultOther;
+    return { to, text: p1[1].trim() };
+  }
+
+  // Pattern B: 跟(女朋友|男朋友|他|她)說「XXX」 / 傳訊給他：XXX / 密他：XXX
+  const p2 = input.match(
+    /^(?:請)?(?:幫我)?(?:跟|對|向|傳訊給|傳訊息給|密|告訴)\s*(?:我(?:的)?)?(女朋友|女友|老婆|男朋友|男友|老公|他|她|對方|寶貝|[^\s，,：:]+)\s*(?:說|講|[：:])\s*[「『"'\s]*(.+?)[」』"'\s]*$/
+  );
+  if (p2 && p2[2].trim()) {
+    const rawTarget = p2[1];
+    const to: ReminderTarget = /兩個人|我們/.test(rawTarget)
+      ? 'both'
+      : /女朋友|女友|老婆/.test(rawTarget) || (soul.meName && rawTarget.includes(soul.meName))
+      ? 'me'
+      : /男朋友|男友|老公/.test(rawTarget) || (soul.partnerName && rawTarget.includes(soul.partnerName))
+      ? 'partner'
+      : defaultOther;
+    return { to, text: p2[2].trim() };
+  }
+
+  return null;
+}
+
 export function parseChineseMemory(input: string): PendingAction['memoryDraft'] | null {
   const memMatch = input.match(/^(?:請)?(?:幫我|幫我們)?(?:記住|記一下|記錄|筆記|寫下來|存起來)[：:，,\s]*(.+)/);
   if (!memMatch) return null;
@@ -570,11 +612,19 @@ export async function askPochacco(params: {
   const { input, soul, activePerson, history, memories, reminders, cloudProxyReady } = params;
   const trimmed = input.trim();
 
-  const reminderDraft = parseChineseReminder(trimmed, activePerson, soul);
-  const memoryDraft = !reminderDraft ? parseChineseMemory(trimmed) : null;
+  const pingDraft = parseCouplePing(trimmed, activePerson, soul);
+  const reminderDraft = !pingDraft ? parseChineseReminder(trimmed, activePerson, soul) : null;
+  const memoryDraft = !pingDraft && !reminderDraft ? parseChineseMemory(trimmed) : null;
 
   let localAction: PendingAction | undefined;
-  if (reminderDraft) {
+  if (pingDraft) {
+    localAction = {
+      id: `act-${Date.now()}`,
+      type: 'send_ping',
+      status: 'pending',
+      pingDraft,
+    };
+  } else if (reminderDraft) {
     localAction = {
       id: `act-${Date.now()}`,
       type: 'create_reminder',
@@ -593,8 +643,21 @@ export async function askPochacco(params: {
   const localKey = getEffectiveLocalKey(soul);
   const primaryModel = soul.geminiModel || 'gemini-3.5-flash-lite';
 
-  // Super Token-Saver Fast-Path: handle clear reminder/memory commands locally with 0 API tokens!
+  // Super Token-Saver Fast-Path: handle love pings, reminders & memories locally with 0 API tokens!
   const { greet: fastGreet, end: fastEnd } = tonePrefix(soul, activePerson);
+  if (pingDraft && localAction) {
+    const who = targetLabel(pingDraft.to, soul);
+    const syncHint =
+      soul.coupleSyncEnabled && soul.firebaseDbUrl && soul.coupleRoomCode
+        ? `按下確認後，1 秒內「${who}」的手機正中間就會跳出大隻帕恰恰傳情喔！`
+        : `（提醒：請先到右上角「設定」填好免費 Firebase 兩人房間網址，對方手機就能即時跳出大帕恰恰囉！）`;
+    return {
+      text: `${fastGreet}好甜喔💕！要我幫你把「${pingDraft.text}」隔空傳給「${who}」嗎？${syncHint}${fastEnd}`,
+      action: localAction,
+      tokensUsed: 0,
+      usedRealApi: false,
+    };
+  }
   if (reminderDraft && localAction) {
     const who = targetLabel(reminderDraft.target, soul);
     return {

@@ -684,6 +684,12 @@ select {
   border: 1px solid var(--line);
 }
 
+.sync-badge {
+  background: #fff0f5;
+  color: #c94b7d;
+  border-color: rgba(201, 75, 125, 0.25);
+}
+
 .agent-header-actions {
   display: flex;
   align-items: center;

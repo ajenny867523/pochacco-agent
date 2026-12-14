@@ -66,7 +66,7 @@ class PochaccoOverlayService : Service() {
         private const val NOTIF_ID_FOREGROUND = 1001
 
         private val WAKE_REGEX = Regex(
-            "帕恰|恰恰|帕洽|趴恰|怕恰|爬恰|趴擦|帕查|巴恰|pochacco",
+            "帕恰|恰恰|帕洽|趴恰|怕恰|爬恰|趴擦|帕查|巴恰|爸恰|拍恰|啪恰|帕佳|帕家|帕差|恰狗|帕狗|pochacco",
             RegexOption.IGNORE_CASE
         )
     }
@@ -134,6 +134,10 @@ class PochaccoOverlayService : Service() {
             else -> {
                 startOverlayForeground()
                 syncTriggerViews()
+                // Pre-warm hidden WebView so Firebase realtime pings & shared reminders work
+                // immediately in the background even before tapping Pochacco once!
+                ensureChatOverlayView("bottom")
+                notifyOverlayVisible(false)
                 syncWakeWordListener()
             }
         }
@@ -645,6 +649,7 @@ class PochaccoOverlayService : Service() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     isWebPageLoaded = true
+                    notifyOverlayVisible(isChatAttached)
                     flushPendingAutoSend()
                 }
             }
@@ -666,6 +671,13 @@ class PochaccoOverlayService : Service() {
             isWebPageLoaded = false
             chatWebView?.loadUrl(targetUrl)
         }
+    }
+
+    private fun notifyOverlayVisible(visible: Boolean) {
+        chatWebView?.evaluateJavascript(
+            "window.__onPochaccoOverlayVisible && window.__onPochaccoOverlayVisible($visible);",
+            null
+        )
     }
 
     private fun flushPendingAutoSend() {
@@ -709,6 +721,7 @@ class PochaccoOverlayService : Service() {
                 ViewCompat.requestApplyInsets(it)
                 isChatAttached = true
                 chatWebView?.onResume()
+                notifyOverlayVisible(true)
             }
         }
 
@@ -720,6 +733,7 @@ class PochaccoOverlayService : Service() {
     private fun closeChatOverlay() {
         stopDictation()
         if (!isChatAttached) return
+        notifyOverlayVisible(false)
         chatOverlayView?.let {
             try {
                 windowManager.removeView(it)

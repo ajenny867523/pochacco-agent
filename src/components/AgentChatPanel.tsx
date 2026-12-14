@@ -35,6 +35,7 @@ interface AgentChatPanelProps {
   variant: 'bottom' | 'bubble';
   soul: SoulConfig;
   aiConnected: boolean;
+  coupleSynced: boolean;
   activePerson: PersonId;
   mood: PochaccoMood;
   messages: ChatMessage[];
@@ -131,6 +132,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   variant,
   soul,
   aiConnected,
+  coupleSynced,
   activePerson,
   mood,
   messages,
@@ -337,11 +339,12 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     setShowAddCat(false);
   };
 
+  const otherLabel = activePerson === 'me' ? soul.partnerName : soul.meName;
   const quickPrompts = [
+    `傳愛你給${otherLabel}`,
     '10秒後提醒我測手錶',
-    `明天早上8點提醒${soul.partnerName}帶傘`,
-    '記住我們想去吃燒肉',
-    '我們記了什麼想吃的？',
+    `明天早上8點提醒${otherLabel}帶傘`,
+    '今天台北天氣如何',
   ];
 
   const isBottom = variant === 'bottom';
@@ -363,6 +366,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             <span className="agent-badge">
               {aiConnected ? 'Gemini AI' : '免 Key 體驗'}
             </span>
+            {coupleSynced && <span className="agent-badge sync-badge">💕 雙人同步</span>}
           </div>
 
           <div className="agent-header-actions">
@@ -493,11 +497,23 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                       <div className="sentinel-header">
                         <Sparkles size={14} />
                         <span>
-                          {msg.action.type === 'create_reminder'
+                          {msg.action.type === 'send_ping'
+                            ? '帕恰恰隔空傳情 💌'
+                            : msg.action.type === 'create_reminder'
                             ? '帕恰恰確認卡片 · 設定提醒'
                             : '帕恰恰確認卡片 · 存入記憶'}
                         </span>
                       </div>
+
+                      {msg.action.pingDraft && (
+                        <div className="sentinel-details">
+                          <div className="sentinel-main">「{msg.action.pingDraft.text}」</div>
+                          <div className="sentinel-meta">
+                            <span>送給：{targetLabel(msg.action.pingDraft.to, soul)}</span>
+                            <span>對方手機正中間會跳出大帕恰恰！</span>
+                          </div>
+                        </div>
+                      )}
 
                       {msg.action.reminderDraft && (
                         <div className="sentinel-details">

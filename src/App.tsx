@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CouplePing,
   ActivePopupMode,
   ChatMessage,
   MemoryItem,
@@ -47,6 +48,15 @@ import {
   getEffectiveLocalKey,
   targetLabel,
 } from './services/ai';
+import {
+  loadSeenPingIds,
+  markPingSeen,
+  pushCategoriesToCloud,
+  pushMemoriesToCloud,
+  pushRemindersToCloud,
+  sendCouplePingToCloud,
+  subscribeCoupleRoom,
+} from './services/coupleSync';
 import { FloatingPochaccoBubble } from './components/FloatingPochaccoBubble';
 import { AgentChatPanel } from './components/AgentChatPanel';
 import { SoulSettingsModal } from './components/SoulSettingsModal';
@@ -79,6 +89,7 @@ export function App() {
   const [isThinking, setIsThinking] = useState(false);
   const [notifyPerm, setNotifyPerm] = useState<NotifyPermission>(() => getNotificationPermission());
   const [cloudProxyReady, setCloudProxyReady] = useState(false);
+  const [coupleSynced, setCoupleSynced] = useState(false);
   const [alertBanner, setAlertBanner] = useState<{ title: string; body: string } | null>(null);
   const [nowClock, setNowClock] = useState(() => new Date());
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -94,6 +105,26 @@ export function App() {
   const [pinError, setPinError] = useState(false);
 
   const moodResetTimer = useRef<number | null>(null);
+  const activePersonRef = useRef<PersonId>(activePerson);
+  const soulRef = useRef<SoulConfig>(soul);
+  const localNotifiedRemIds = useRef<Set<string>>(
+    (() => {
+      try {
+        const raw = localStorage.getItem('pochacco_local_notified_rems_v1');
+        return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+      } catch {
+        return new Set();
+      }
+    })()
+  );
+
+  useEffect(() => {
+    activePersonRef.current = activePerson;
+  }, [activePerson]);
+
+  useEffect(() => {
+    soulRef.current = soul;
+  }, [soul]);
 
   // Register Service Worker, detect cloud Gemini proxy & listen for Android PWA install prompt
   useEffect(() => {
@@ -171,38 +202,122 @@ export function App() {
     }, durationMs);
   };
 
-  // Reminder polling engine (fires real Web Push / Android + Samsung Watch notifications!)
+  const isCoupleSyncConfigured = Boolean(
+    soul.coupleSyncEnabled && soul.firebaseDbUrl?.trim() && soul.coupleRoomCode?.trim()
+  );
+
+  // Realtime Firebase Couple Sync subscription (receives partner's Love Pings, Shared Reminders & Memories!)
+  useEffect(() => {
+    if (!isCoupleSyncConfigured) {
+      setCoupleSynced(false);
+      return;
+    }
+
+    const unsub = subscribeCoupleRoom({
+      dbUrl: soul.firebaseDbUrl,
+      roomCode: soul.coupleRoomCode,
+      onStatus: setCoupleSynced,
+      onSnapshot: (snap) => {
+        if (Array.isArray(snap.reminders)) {
+          setReminders(snap.reminders);
+        }
+        if (Array.isArray(snap.memories)) {
+          setMemories(snap.memories);
+        }
+        if (Array.isArray(snap.categories)) {
+          setSoul((prev) => {
+            const prevJson = JSON.stringify(prev.customMemoryCategories || []);
+            const nextJson = JSON.stringify(snap.categories || []);
+            if (prevJson === nextJson) return prev;
+            return { ...prev, customMemoryCategories: snap.categories || [] };
+          });
+        }
+        if (snap.pings && typeof snap.pings === 'object') {
+          const seen = loadSeenPingIds();
+          const me = activePersonRef.current;
+          const curSoul = soulRef.current;
+          const now = Date.now();
+          const incoming = Object.values(snap.pings)
+            .filter(
+              (p): p is CouplePing =>
+                Boolean(p && p.id && p.text) &&
+                !seen.has(p.id) &&
+                p.from !== me &&
+                (p.to === me || p.to === 'both') &&
+                now - p.createdAt < 10 * 60_000
+            )
+            .sort((a, b) => a.createdAt - b.createdAt);
+
+          for (const ping of incoming) {
+            markPingSeen(ping.id);
+            const title = `💕 ${ping.fromName} 託${curSoul.agentName}對你說`;
+            sendPochaccoNotification(title, ping.text);
+            setAlertBanner({ title, body: ping.text });
+            setTemporaryMood('reminding', 5500);
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `ping-msg-${ping.id}`,
+                role: 'assistant',
+                text: `💌 ${ping.fromName} 剛剛託我傳話給你：\n「${ping.text}」💕`,
+                timestamp: ping.createdAt,
+              },
+            ]);
+          }
+        }
+      },
+    });
+
+    return unsub;
+  }, [isCoupleSyncConfigured, soul.firebaseDbUrl, soul.coupleRoomCode]);
+
+  // Reminder polling engine (per-device local trigger so BOTH phones ring for 'both' reminders!)
   useEffect(() => {
     const interval = window.setInterval(() => {
       const now = Date.now();
+      const curPerson = activePersonRef.current;
+      const curSoul = soulRef.current;
+      const syncOn = Boolean(
+        curSoul.coupleSyncEnabled && curSoul.firebaseDbUrl?.trim() && curSoul.coupleRoomCode?.trim()
+      );
+
       setReminders((prev) => {
-        let changed = false;
         const dueList: ReminderItem[] = [];
-        const updated = prev.map((r) => {
-          if (!r.completed && !r.notified && r.triggerAt <= now) {
-            changed = true;
+        for (const r of prev) {
+          if (r.completed || r.triggerAt > now) continue;
+          if (localNotifiedRemIds.current.has(r.id)) continue;
+          // When couple sync is ON, each phone rings ONLY for reminders aimed at this phone's user or 'both'!
+          const shouldRingOnThisPhone = !syncOn || r.target === curPerson || r.target === 'both';
+          if (shouldRingOnThisPhone) {
             dueList.push(r);
-            return { ...r, notified: true };
           }
-          return r;
-        });
+        }
 
         if (dueList.length > 0) {
           dueList.forEach((item) => {
-            const who = targetLabel(item.target, soul);
-            const title = `🐶 ${soul.agentName}提醒（給 ${who}）`;
+            localNotifiedRemIds.current.add(item.id);
+            const who = targetLabel(item.target, curSoul);
+            const title = `🐶 ${curSoul.agentName}提醒（給 ${who}）`;
             const body = item.title;
             sendPochaccoNotification(title, body);
             setAlertBanner({ title, body });
             setTemporaryMood('reminding', 5500);
           });
+          try {
+            localStorage.setItem(
+              'pochacco_local_notified_rems_v1',
+              JSON.stringify(Array.from(localNotifiedRemIds.current).slice(-120))
+            );
+          } catch {
+            // ignore
+          }
         }
-        return changed ? updated : prev;
+        return prev;
       });
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [soul]);
+  }, []);
 
   const activeReminders = useMemo(
     () => reminders.filter((r) => !r.completed).sort((a, b) => a.triggerAt - b.triggerAt),
@@ -287,7 +402,42 @@ export function App() {
 
     const act = targetMsg.action;
 
-    if (act.type === 'create_reminder' && act.reminderDraft) {
+    if (act.type === 'send_ping' && act.pingDraft) {
+      const senderName = activePerson === 'me' ? soul.meName : soul.partnerName;
+      const ping: CouplePing = {
+        id: `ping-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        from: activePerson,
+        fromName: senderName,
+        to: act.pingDraft.to,
+        text: act.pingDraft.text,
+        createdAt: Date.now(),
+      };
+      markPingSeen(ping.id);
+
+      if (isCoupleSyncConfigured) {
+        const sent = await sendCouplePingToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, ping);
+        if (sent) {
+          setAlertBanner({
+            title: '💌 傳情已送出！',
+            body: `「${ping.text}」正在飛往${targetLabel(ping.to, soul)}的手機囉～`,
+          });
+          window.setTimeout(() => setAlertBanner(null), 3500);
+        } else {
+          setAlertBanner({
+            title: '⚠️ 傳送失敗',
+            body: '請檢查網路或到設定測試 Firebase 連線喔！',
+          });
+          window.setTimeout(() => setAlertBanner(null), 3500);
+        }
+      } else {
+        setAlertBanner({
+          title: '💕 尚未連線兩人房間',
+          body: '請先點右上角「設定」填好免費 Firebase 網址與房號，對方手機就能收到囉！',
+        });
+        window.setTimeout(() => setAlertBanner(null), 4200);
+      }
+      setTemporaryMood('happy', 2600);
+    } else if (act.type === 'create_reminder' && act.reminderDraft) {
       if (notifyPerm === 'default') {
         const perm = await requestNotificationPermission();
         setNotifyPerm(perm);
@@ -302,7 +452,13 @@ export function App() {
         notified: false,
         createdAt: Date.now(),
       };
-      setReminders((prev) => [newRem, ...prev]);
+      setReminders((prev) => {
+        const next = [newRem, ...prev];
+        if (isCoupleSyncConfigured) {
+          pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+        }
+        return next;
+      });
       setTemporaryMood('happy', 2600);
     } else if (act.type === 'save_memory' && act.memoryDraft) {
       const newMem: MemoryItem = {
@@ -312,7 +468,13 @@ export function App() {
         createdBy: activePerson,
         createdAt: Date.now(),
       };
-      setMemories((prev) => [newMem, ...prev]);
+      setMemories((prev) => {
+        const next = [newMem, ...prev];
+        if (isCoupleSyncConfigured) {
+          pushMemoriesToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+        }
+        return next;
+      });
       setTemporaryMood('happy', 2400);
     }
 
@@ -354,7 +516,13 @@ export function App() {
       notified: false,
       createdAt: Date.now(),
     };
-    setReminders((prev) => [newRem, ...prev]);
+    setReminders((prev) => {
+      const next = [newRem, ...prev];
+      if (isCoupleSyncConfigured) {
+        pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+      }
+      return next;
+    });
     setTemporaryMood('happy', 1800);
   };
 
@@ -382,13 +550,23 @@ export function App() {
   };
 
   const handleToggleReminderDone = (id: string) => {
-    setReminders((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r))
-    );
+    setReminders((prev) => {
+      const next = prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r));
+      if (isCoupleSyncConfigured) {
+        pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+      }
+      return next;
+    });
   };
 
   const handleDeleteReminder = (id: string) => {
-    setReminders((prev) => prev.filter((r) => r.id !== id));
+    setReminders((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      if (isCoupleSyncConfigured) {
+        pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+      }
+      return next;
+    });
   };
 
   const handleAddMemory = (category: string, content: string) => {
@@ -399,33 +577,57 @@ export function App() {
       createdBy: activePerson,
       createdAt: Date.now(),
     };
-    setMemories((prev) => [item, ...prev]);
+    setMemories((prev) => {
+      const next = [item, ...prev];
+      if (isCoupleSyncConfigured) {
+        pushMemoriesToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+      }
+      return next;
+    });
     setTemporaryMood('happy', 1800);
   };
 
   const handleDeleteMemory = (id: string) => {
-    setMemories((prev) => prev.filter((m) => m.id !== id));
+    setMemories((prev) => {
+      const next = prev.filter((m) => m.id !== id);
+      if (isCoupleSyncConfigured) {
+        pushMemoriesToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+      }
+      return next;
+    });
   };
 
   const handleAddMemoryCategory = (label: string): string => {
     const id = `cat_${Date.now()}`;
     const hasEmoji = /\p{Emoji}/u.test(label);
     const formatted = hasEmoji ? label : `🏷️ ${label}`;
-    setSoul((prev) => ({
-      ...prev,
-      customMemoryCategories: [
+    setSoul((prev) => {
+      const nextCats = [
         ...(prev.customMemoryCategories || []),
         { id, label: formatted, custom: true },
-      ],
-    }));
+      ];
+      if (isCoupleSyncConfigured) {
+        pushCategoriesToCloud(prev.firebaseDbUrl, prev.coupleRoomCode, nextCats);
+      }
+      return {
+        ...prev,
+        customMemoryCategories: nextCats,
+      };
+    });
     return id;
   };
 
   const handleDeleteMemoryCategory = (id: string) => {
-    setSoul((prev) => ({
-      ...prev,
-      customMemoryCategories: (prev.customMemoryCategories || []).filter((c) => c.id !== id),
-    }));
+    setSoul((prev) => {
+      const nextCats = (prev.customMemoryCategories || []).filter((c) => c.id !== id);
+      if (isCoupleSyncConfigured) {
+        pushCategoriesToCloud(prev.firebaseDbUrl, prev.coupleRoomCode, nextCats);
+      }
+      return {
+        ...prev,
+        customMemoryCategories: nextCats,
+      };
+    });
   };
 
   const handleClearChat = () => {
@@ -502,6 +704,7 @@ export function App() {
           variant={embedMode}
           soul={soul}
           aiConnected={aiConnected}
+          coupleSynced={coupleSynced}
           activePerson={activePerson}
           mood={mood}
           messages={messages}
@@ -532,8 +735,11 @@ export function App() {
         {showSettings && (
           <SoulSettingsModal
             soul={soul}
+            activePerson={activePerson}
+            coupleSynced={coupleSynced}
             notifyPermission={notifyPerm}
             cloudProxyReady={cloudProxyReady}
+            onChangePerson={setActivePerson}
             onUpdateSoul={handleUpdateSoul}
             onRequestNotify={handleRequestNotify}
             onClearChat={handleClearChat}
@@ -713,6 +919,7 @@ export function App() {
               variant="bottom"
               soul={soul}
               aiConnected={aiConnected}
+              coupleSynced={coupleSynced}
               activePerson={activePerson}
               mood={mood}
               messages={messages}
@@ -758,6 +965,7 @@ export function App() {
               variant="bubble"
               soul={soul}
               aiConnected={aiConnected}
+              coupleSynced={coupleSynced}
               activePerson={activePerson}
               mood={mood}
               messages={messages}
@@ -788,8 +996,11 @@ export function App() {
       {showSettings && (
         <SoulSettingsModal
           soul={soul}
+          activePerson={activePerson}
+          coupleSynced={coupleSynced}
           notifyPermission={notifyPerm}
           cloudProxyReady={cloudProxyReady}
+          onChangePerson={setActivePerson}
           onUpdateSoul={handleUpdateSoul}
           onRequestNotify={handleRequestNotify}
           onClearChat={handleClearChat}

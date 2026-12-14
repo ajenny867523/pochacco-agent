@@ -24,6 +24,9 @@ export const DEFAULT_SOUL: SoulConfig = {
   geminiModel: 'gemini-3.5-flash-lite',
   enableWebSearch: true,
   customMemoryCategories: [],
+  firebaseDbUrl: '',
+  coupleRoomCode: '',
+  coupleSyncEnabled: false,
   estimatedTokensUsed: 0,
 };
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Bell,
+  HeartHandshake,
   KeyRound,
   Lock,
   Palette,
@@ -10,7 +11,7 @@ import {
   Watch,
   X,
 } from 'lucide-react';
-import { PochaccoTone, SoulConfig, ThemePreset } from '../types';
+import { PersonId, PochaccoTone, SoulConfig, ThemePreset } from '../types';
 import { NotifyPermission } from '../utils/notifications';
 import {
   AvailableModelInfo,
@@ -18,12 +19,16 @@ import {
   getEnvGeminiKey,
   testGeminiConnection,
 } from '../services/ai';
+import { testFirebaseConnection } from '../services/coupleSync';
 import { CustomSelect } from './CustomSelect';
 
 interface SoulSettingsModalProps {
   soul: SoulConfig;
+  activePerson: PersonId;
+  coupleSynced: boolean;
   notifyPermission: NotifyPermission;
   cloudProxyReady: boolean;
+  onChangePerson: (p: PersonId) => void;
   onUpdateSoul: (patch: Partial<SoulConfig>) => void;
   onRequestNotify: () => void;
   onClearChat: () => void;
@@ -39,21 +44,38 @@ const THEMES: { id: ThemePreset; name: string; color: string }[] = [
 
 export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
   soul,
+  activePerson,
+  coupleSynced,
   notifyPermission,
   cloudProxyReady,
+  onChangePerson,
   onUpdateSoul,
   onRequestNotify,
   onClearChat,
   onClose,
 }) => {
   const [showKeyGuide, setShowKeyGuide] = useState(false);
+  const [showFirebaseGuide, setShowFirebaseGuide] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [testingFb, setTestingFb] = useState(false);
+  const [fbResult, setFbResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [availableModels, setAvailableModels] = useState<AvailableModelInfo[]>([
     { id: 'gemini-3.5-flash-lite', displayName: 'gemini-3.5-flash-lite（官方免費推薦）' },
   ]);
   const [loadingModels, setLoadingModels] = useState(false);
   const hasEnvKey = Boolean(getEnvGeminiKey());
+
+  const handleTestFirebase = async () => {
+    setTestingFb(true);
+    setFbResult(null);
+    const res = await testFirebaseConnection(soul.firebaseDbUrl, soul.coupleRoomCode);
+    setFbResult(res);
+    setTestingFb(false);
+    if (res.ok && !soul.coupleSyncEnabled) {
+      onUpdateSoul({ coupleSyncEnabled: true });
+    }
+  };
 
   const handleLoadModels = async () => {
     setLoadingModels(true);
@@ -184,7 +206,101 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
             )}
           </section>
 
-          {/* 2. Soul Personalization */}
+          {/* 2. Couple Realtime Cloud Sync (Free Firebase Realtime Database!) */}
+          <section className="settings-section">
+            <h3>
+              <HeartHandshake size={15} /> 兩人即時雲端互動（隔空傳愛你＋雙手機同步提醒）
+            </h3>
+            {coupleSynced && (
+              <div className="env-active-badge">
+                💕 已連線兩人房間「{soul.coupleRoomCode}」！傳愛你與提醒即時互通中
+              </div>
+            )}
+            <label className="toggle-row">
+              <div>
+                <strong>💕 開啟兩人雲端即時同步（免費 Firebase）</strong>
+                <p>兩支手機填一樣的網址與房號，就能互傳愛心大帕恰恰＆同步提醒記憶庫</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(soul.coupleSyncEnabled)}
+                onChange={(e) => onUpdateSoul({ coupleSyncEnabled: e.target.checked })}
+              />
+            </label>
+
+            <div className="field-custom-wrap">
+              <span>這支手機是誰的？（決定誰會收到對方傳來的提醒與愛心！）</span>
+              <CustomSelect
+                title="選擇這支手機的使用者"
+                value={activePerson}
+                options={[
+                  { value: 'me', label: `👩 這支是「${soul.meName}」的手機` },
+                  { value: 'partner', label: `🧑 這支是「${soul.partnerName}」的手機` },
+                ]}
+                onChange={(v) => onChangePerson(v as PersonId)}
+              />
+            </div>
+
+            <label className="field-full">
+              <span>Firebase Realtime Database 網址</span>
+              <input
+                type="url"
+                value={soul.firebaseDbUrl || ''}
+                onChange={(e) => {
+                  setFbResult(null);
+                  onUpdateSoul({ firebaseDbUrl: e.target.value });
+                }}
+                placeholder="https://你的專案-default-rtdb.asia-southeast1.firebasedatabase.app"
+              />
+            </label>
+
+            <label className="field-full">
+              <span>兩人專屬私密房號（只有你們兩人知道的英文＋數字）</span>
+              <div className="key-input-row">
+                <input
+                  type="text"
+                  value={soul.coupleRoomCode || ''}
+                  onChange={(e) => {
+                    setFbResult(null);
+                    onUpdateSoul({ coupleRoomCode: e.target.value });
+                  }}
+                  placeholder="例：pochacco-0520"
+                />
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  onClick={handleTestFirebase}
+                  disabled={testingFb}
+                >
+                  {testingFb ? '測試中...' : '測試並連線'}
+                </button>
+              </div>
+            </label>
+
+            {fbResult && (
+              <div className={`key-test-msg ${fbResult.ok ? 'is-ok' : 'is-err'}`}>
+                {fbResult.ok ? '✅ ' : '⚠️ '}
+                {fbResult.message}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => setShowFirebaseGuide((v) => !v)}
+            >
+              {showFirebaseGuide ? '收合 Firebase 開通教學' : '如何 2 分鐘免費取得 Firebase 網址？'}
+            </button>
+            {showFirebaseGuide && (
+              <div className="guide-box">
+                1. 用 Google 帳號打開 <strong>console.firebase.google.com</strong> → 建立專案（免開分析）<br />
+                2. 左側選單點「<strong>建置 → Realtime Database → 建立資料庫</strong>」→ 選新加坡 → 選「<strong>以測試模式啟動</strong>」<br />
+                3. 複製上方那串 <strong>https://...firebasedatabase.app</strong> 網址，貼進兩支手機並填同一個私密房號即可！
+              </div>
+            )}
+          </section>
+
+          {/* 3. Soul Personalization */}
           <section className="settings-section">
             <h3>
               <Palette size={15} /> Soul 個人化設計
