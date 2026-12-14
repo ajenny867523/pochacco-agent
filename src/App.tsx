@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   ChevronUp,
+  Download,
   Lock,
   MessageCircleHeart,
   Settings,
   Sparkles,
   Watch,
+  X,
 } from 'lucide-react';
 import {
   ActivePopupMode,
@@ -49,6 +51,11 @@ import { FloatingPochaccoBubble } from './components/FloatingPochaccoBubble';
 import { AgentChatPanel } from './components/AgentChatPanel';
 import { SoulSettingsModal } from './components/SoulSettingsModal';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export function App() {
   const [soul, setSoul] = useState<SoulConfig>(() => loadSoul());
   const [activePerson, setActivePerson] = useState<PersonId>(() => loadActivePerson());
@@ -64,6 +71,12 @@ export function App() {
   const [cloudProxyReady, setCloudProxyReady] = useState(false);
   const [alertBanner, setAlertBanner] = useState<{ title: string; body: string } | null>(null);
   const [nowClock, setNowClock] = useState(() => new Date());
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalledApp, setIsInstalledApp] = useState<boolean>(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(display-mode: standalone)').matches
+  );
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
 
   // Optional 4-digit private PIN lock
   const [unlocked, setUnlocked] = useState<boolean>(() => !loadSoul().pinEnabled);
@@ -72,11 +85,40 @@ export function App() {
 
   const moodResetTimer = useRef<number | null>(null);
 
-  // Register Service Worker & detect cloud Gemini proxy
+  // Register Service Worker, detect cloud Gemini proxy & listen for Android PWA install prompt
   useEffect(() => {
     registerServiceWorker();
     checkCloudProxyAvailable().then(setCloudProxyReady);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setIsInstalledApp(true);
+      setInstallPrompt(null);
+      setShowInstallHelp(false);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
   }, []);
+
+  const handleInstallToHome = async () => {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setIsInstalledApp(true);
+        setInstallPrompt(null);
+      }
+      return;
+    }
+    setShowInstallHelp(true);
+  };
 
   const aiConnected = Boolean(getEffectiveLocalKey(soul) || cloudProxyReady);
 
@@ -420,6 +462,28 @@ export function App() {
           <div className="home-date">{dateStr}</div>
         </section>
 
+        {/* One-tap Install to Samsung Home Screen CTA (hidden once installed as App) */}
+        {!isInstalledApp && (
+          <button
+            type="button"
+            className="install-app-banner"
+            onClick={handleInstallToHome}
+          >
+            <img src="./assets/icon-192.png" alt="" className="install-app-icon" />
+            <div className="install-app-text">
+              <strong>加到三星手機桌面（獨立 App 圖示）</strong>
+              <span>
+                {installPrompt
+                  ? '點一下直接安裝，以後不用再開瀏覽器！'
+                  : '點我看 2 秒加入手機主畫面步驟'}
+              </span>
+            </div>
+            <span className="install-app-cta">
+              <Download size={14} /> 安裝
+            </span>
+          </button>
+        )}
+
         {/* Live Dual-Mode Switcher Card right on Home Screen */}
         <section className="home-card">
           <div className="home-card-title">
@@ -608,6 +672,48 @@ export function App() {
           onClearChat={handleClearChat}
           onClose={() => setShowSettings(false)}
         />
+      )}
+
+      {/* Samsung Manual Install Help Modal (when opened in Samsung Internet / LINE / iOS) */}
+      {showInstallHelp && (
+        <div className="modal-backdrop" onClick={() => setShowInstallHelp(false)}>
+          <div className="install-help-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="settings-header">
+              <div className="settings-title">
+                <Download size={17} />
+                <span>加到三星手機桌面（變成獨立 App）</span>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setShowInstallHelp(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="install-help-body">
+              <p className="install-help-tip">
+                如果目前是在 <strong>LINE 內建瀏覽器</strong> 開啟，請先點右下角「以預設瀏覽器開啟（Chrome）」喔！
+              </p>
+              <div className="install-help-step">
+                <strong>方式 A：三星手機使用 Chrome（推薦）</strong>
+                <p>點網址列右上角「<strong>⋮</strong>」→ 選擇「<strong>加到主畫面</strong>」→ 點「<strong>安裝</strong>」，桌面就會出現帕恰狗 App！</p>
+              </div>
+              <div className="install-help-step">
+                <strong>方式 B：使用三星內建瀏覽器（Samsung Internet）</strong>
+                <p>點畫面右下角「<strong>≡</strong>」選單 →「<strong>新增頁面至</strong>」→「<strong>主螢幕</strong>」！</p>
+              </div>
+              <button
+                type="button"
+                className="btn-unlock"
+                style={{ width: '100%', marginTop: 6 }}
+                onClick={() => setShowInstallHelp(false)}
+              >
+                我知道了！
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
