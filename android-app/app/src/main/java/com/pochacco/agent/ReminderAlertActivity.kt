@@ -7,6 +7,7 @@ import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageView
@@ -40,14 +41,9 @@ class ReminderAlertActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_reminder_alert)
 
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "帕恰恰提醒你"
-        val body = intent.getStringExtra(EXTRA_BODY) ?: "時間到囉！"
-
-        val palette = OverlayPrefs.getPalette(this)
-        val txtTitle = findViewById<TextView>(R.id.txtReminderTitle)
-        txtTitle.text = title
-        txtTitle.setTextColor(palette.accentDeep)
-        findViewById<TextView>(R.id.txtReminderBody).text = body
+        findViewById<View>(R.id.reminderPopupBackdrop).setOnClickListener {
+            finish()
+        }
 
         val img = findViewById<ImageView>(R.id.imgReminderPochacco)
         bounceAnim = ObjectAnimator.ofFloat(img, "translationY", 0f, -22f, 0f).apply {
@@ -57,14 +53,11 @@ class ReminderAlertActivity : AppCompatActivity() {
         }
 
         val btnOk = findViewById<Button>(R.id.btnReminderOk)
-        btnOk.backgroundTintList = ColorStateList.valueOf(palette.accent)
         btnOk.setOnClickListener {
             finish()
         }
 
         val btnChat = findViewById<Button>(R.id.btnReminderChat)
-        btnChat.backgroundTintList = ColorStateList.valueOf(palette.accentSoft)
-        btnChat.setTextColor(palette.accentDeep)
         btnChat.setOnClickListener {
             if (Settings.canDrawOverlays(this)) {
                 val svc = Intent(this, PochaccoOverlayService::class.java).apply {
@@ -75,6 +68,32 @@ class ReminderAlertActivity : AppCompatActivity() {
             }
             finish()
         }
+
+        applyIntentContent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyIntentContent(intent)
+    }
+
+    private fun applyIntentContent(data: Intent?) {
+        val title = data?.getStringExtra(EXTRA_TITLE) ?: "帕恰恰提醒你"
+        val body = data?.getStringExtra(EXTRA_BODY) ?: "時間到囉！"
+
+        val palette = OverlayPrefs.getPalette(this)
+        val txtTitle = findViewById<TextView>(R.id.txtReminderTitle)
+        txtTitle.text = title
+        txtTitle.setTextColor(palette.accentDeep)
+        findViewById<TextView>(R.id.txtReminderBody).text = body
+
+        val btnOk = findViewById<Button>(R.id.btnReminderOk)
+        btnOk.backgroundTintList = ColorStateList.valueOf(palette.accent)
+
+        val btnChat = findViewById<Button>(R.id.btnReminderChat)
+        btnChat.backgroundTintList = ColorStateList.valueOf(palette.accentSoft)
+        btnChat.setTextColor(palette.accentDeep)
     }
 
     override fun onDestroy() {

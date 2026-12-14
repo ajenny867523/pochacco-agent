@@ -82,6 +82,36 @@
                 android:text="開啟通知與麥克風權限（同步三星手錶）"
                 android:textColor="@color/pochacco_coral_dark"
                 android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnIgnoreBattery"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/white"
+                android:text="電池設為「不受限制」（免開程式也能收通知）"
+                android:textColor="@color/pochacco_ink"
+                android:textSize="12.5sp" />
+
+            <TextView
+                android:id="@+id/txtCoupleBgStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:lineSpacingExtra="2dp"
+                android:text="免開程式雙人通知：偵測中..."
+                android:textColor="@color/pochacco_muted"
+                android:textSize="12.5sp" />
+
+            <Button
+                android:id="@+id/btnTestCoupleSync"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/pochacco_soft"
+                android:text="立即檢查雙人背景同步連線"
+                android:textColor="@color/pochacco_coral_dark"
+                android:textSize="12.5sp" />
         </LinearLayout>
 
         <!-- Step 2: Side Key Muse Summon (Recommended, 0% battery drain & music-friendly!) -->
@@ -225,7 +255,7 @@
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/white"
-                android:text="暫時關閉懸浮"
+                android:text="關閉所有懸浮"
                 android:textColor="@color/pochacco_muted"
                 android:textSize="13sp" />
         </LinearLayout>

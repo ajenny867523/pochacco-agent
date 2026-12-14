@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -66,6 +69,7 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:showOnLockScreen="true"
+            android:taskAffinity=""
             android:theme="@style/Theme.PochaccoAlert"
             android:turnScreenOn="true" />
 
@@ -79,11 +83,17 @@
                 android:value="Floating Pochacco AI assistant bubble, reminder alert popup, and wake-word summon" />
         </service>
 
+        <!-- Zero-foreground-service silent couple sync & exact reminder receiver -->
+        <receiver
+            android:name=".CoupleSyncAlarmReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

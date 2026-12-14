@@ -37,6 +37,12 @@ object OverlayPrefs {
     private const val KEY_SEEN_PINGS = "native_seen_pings"
     private const val KEY_SEEN_REMS = "native_seen_rems"
     private const val KEY_MIGRATED_WAKE_OFF_V18 = "migrated_wake_off_v18"
+    private const val KEY_FB_ETAG = "couple_fb_etag"
+    private const val KEY_FB_CACHE_KEY = "couple_fb_cache_key"
+    private const val KEY_FB_CACHE_BODY = "couple_fb_cache_body"
+    private const val KEY_FB_LAST_SYNC_MS = "couple_fb_last_sync_ms"
+    private const val KEY_FB_LAST_SYNC_OK = "couple_fb_last_sync_ok"
+    private const val KEY_FB_LAST_ERROR = "couple_fb_last_error"
 
     /**
      * One-time upgrade migration: disable always-on wake-word mic listening by default
@@ -153,6 +159,51 @@ object OverlayPrefs {
         cur.add(id)
         val trimmed = if (cur.size > 150) cur.toList().takeLast(120).toSet() else cur
         p.edit().putStringSet(KEY_SEEN_REMS, trimmed).apply()
+    }
+
+    fun getCachedFirebaseETag(context: Context, cacheKey: String): String? {
+        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (p.getString(KEY_FB_CACHE_KEY, "") != cacheKey) return null
+        val etag = p.getString(KEY_FB_ETAG, null)
+        return if (etag.isNullOrBlank()) null else etag
+    }
+
+    fun getCachedFirebaseBody(context: Context, cacheKey: String): String? {
+        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (p.getString(KEY_FB_CACHE_KEY, "") != cacheKey) return null
+        return p.getString(KEY_FB_CACHE_BODY, null)
+    }
+
+    fun saveCachedFirebaseResponse(
+        context: Context,
+        cacheKey: String,
+        etag: String?,
+        body: String
+    ) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FB_CACHE_KEY, cacheKey)
+            .putString(KEY_FB_ETAG, etag ?: "")
+            .putString(KEY_FB_CACHE_BODY, body)
+            .apply()
+    }
+
+    fun recordSyncAttempt(context: Context, ok: Boolean, errorMsg: String? = null) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_FB_LAST_SYNC_MS, System.currentTimeMillis())
+            .putBoolean(KEY_FB_LAST_SYNC_OK, ok)
+            .putString(KEY_FB_LAST_ERROR, errorMsg ?: "")
+            .apply()
+    }
+
+    fun getLastSyncInfo(context: Context): Triple<Long, Boolean, String> {
+        val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return Triple(
+            p.getLong(KEY_FB_LAST_SYNC_MS, 0L),
+            p.getBoolean(KEY_FB_LAST_SYNC_OK, false),
+            p.getString(KEY_FB_LAST_ERROR, "") ?: ""
+        )
     }
 
     fun getPalette(context: Context): NativeThemePalette {

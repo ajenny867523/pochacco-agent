@@ -8,13 +8,22 @@ import androidx.core.content.ContextCompat
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
-        val cfg = OverlayPrefs.getCoupleConfig(context)
-        val shouldStart = Settings.canDrawOverlays(context) &&
-            (cfg.enabled || OverlayPrefs.isBubbleEnabled(context) || OverlayPrefs.isWakeWordEnabled(context))
-        if (shouldStart) {
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+            return
+        }
+
+        // Always re-arm zero-foreground-service silent couple sync & exact reminder alarms!
+        CoupleSyncScheduler.syncSchedule(context)
+
+        // Only start the floating foreground service if the user actually has floating UI/wake enabled.
+        val wantFloating = OverlayPrefs.isBubbleEnabled(context) ||
+            OverlayPrefs.isBottomHandleEnabled(context) ||
+            OverlayPrefs.isWakeWordEnabled(context)
+
+        if (Settings.canDrawOverlays(context) && wantFloating) {
             val svc = Intent(context, PochaccoOverlayService::class.java).apply {
-                action = PochaccoOverlayService.ACTION_SYNC
+                this.action = PochaccoOverlayService.ACTION_SYNC
             }
             try {
                 ContextCompat.startForegroundService(context, svc)

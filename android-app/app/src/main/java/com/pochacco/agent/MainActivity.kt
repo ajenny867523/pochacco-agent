@@ -1,12 +1,15 @@
 package com.pochacco.agent
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Button
 import android.widget.TextView
@@ -19,6 +22,9 @@ import androidx.core.content.ContextCompat
 class MainActivity : AppCompatActivity() {
 
     private lateinit var txtOverlayStatus: TextView
+    private lateinit var txtCoupleBgStatus: TextView
+    private lateinit var btnIgnoreBattery: Button
+    private lateinit var btnTestCoupleSync: Button
     private lateinit var switchBubble: SwitchCompat
     private lateinit var switchBottom: SwitchCompat
     private lateinit var switchWakeWord: SwitchCompat
@@ -32,6 +38,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         txtOverlayStatus = findViewById(R.id.txtOverlayStatus)
+        txtCoupleBgStatus = findViewById(R.id.txtCoupleBgStatus)
+        btnIgnoreBattery = findViewById(R.id.btnIgnoreBattery)
+        btnTestCoupleSync = findViewById(R.id.btnTestCoupleSync)
         switchBubble = findViewById(R.id.switchFloatingBubble)
         switchBottom = findViewById(R.id.switchBottomHandle)
         switchWakeWord = findViewById(R.id.switchWakeWord)
@@ -41,17 +50,13 @@ class MainActivity : AppCompatActivity() {
         switchBubble.setOnCheckedChangeListener { _, checked ->
             if (isSyncingSwitches) return@setOnCheckedChangeListener
             OverlayPrefs.setBubbleEnabled(this, checked)
-            if (Settings.canDrawOverlays(this)) {
-                startOverlayService(PochaccoOverlayService.ACTION_SYNC)
-            }
+            applyFloatingSwitches()
         }
 
         switchBottom.setOnCheckedChangeListener { _, checked ->
             if (isSyncingSwitches) return@setOnCheckedChangeListener
             OverlayPrefs.setBottomHandleEnabled(this, checked)
-            if (Settings.canDrawOverlays(this)) {
-                startOverlayService(PochaccoOverlayService.ACTION_SYNC)
-            }
+            applyFloatingSwitches()
         }
 
         switchWakeWord.setOnCheckedChangeListener { _, checked ->
@@ -64,9 +69,7 @@ class MainActivity : AppCompatActivity() {
                 requestRuntimePermissions()
             }
             OverlayPrefs.setWakeWordEnabled(this, checked)
-            if (Settings.canDrawOverlays(this)) {
-                startOverlayService(PochaccoOverlayService.ACTION_SYNC)
-            }
+            applyFloatingSwitches()
         }
 
         findViewById<Button>(R.id.btnGrantOverlay).setOnClickListener {
@@ -79,6 +82,32 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnGrantNotify).setOnClickListener {
             requestRuntimePermissions()
+        }
+
+        btnIgnoreBattery.setOnClickListener {
+            requestIgnoreBatteryOptimizations()
+        }
+
+        btnTestCoupleSync.setOnClickListener {
+            val cfg = OverlayPrefs.getCoupleConfig(this)
+            if (!cfg.enabled || cfg.dbUrl.isBlank() || cfg.roomCode.isBlank()) {
+                Toast.makeText(
+                    this,
+                    "請先點「立即彈出對話框」→ 右上角設定連線 Firebase 房間一次喔！",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+            btnTestCoupleSync.isEnabled = false
+            btnTestCoupleSync.text = "檢查背景同步中..."
+            CoupleSyncScheduler.triggerImmediateCheck(this, forceFullFetch = true) { res ->
+                runOnUiThread {
+                    btnTestCoupleSync.isEnabled = true
+                    btnTestCoupleSync.text = "立即檢查雙人背景同步連線"
+                    refreshStatusViews()
+                    Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                }
+            }
         }
 
         findViewById<Button>(R.id.btnSetDefaultAssistant).setOnClickListener {
@@ -108,7 +137,7 @@ class MainActivity : AppCompatActivity() {
                 syncSwitchViews()
             }
             startOverlayService(PochaccoOverlayService.ACTION_SYNC)
-            Toast.makeText(this, "帕恰恰已飄到桌布上囉！拖到螢幕下方 ✕ 可隨時收起", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "帕恰恰已飄到桌布上囉！拖到螢幕下方 ✕ 會自動收起並停止背景懸浮", Toast.LENGTH_SHORT).show()
             moveTaskToBack(true)
         }
 
@@ -121,11 +150,33 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnStopOverlay).setOnClickListener {
-            val stopIntent = Intent(this, PochaccoOverlayService::class.java).apply {
-                action = PochaccoOverlayService.ACTION_STOP
-            }
-            startService(stopIntent)
-            Toast.makeText(this, "已停止帕恰恰懸浮與背景服務", Toast.LENGTH_SHORT).show()
+            OverlayPrefs.setBubbleEnabled(this, false)
+            OverlayPrefs.setBottomHandleEnabled(this, false)
+            OverlayPrefs.setWakeWordEnabled(this, false)
+            syncSwitchViews()
+            stopService(Intent(this, PochaccoOverlayService::class.java))
+            CoupleSyncScheduler.syncSchedule(this)
+            refreshStatusViews()
+            Toast.makeText(this, "已關閉所有懸浮與背景常駐（雙人傳話與提醒仍會自動跳出）", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun hasAnyFloatingEnabled(): Boolean {
+        return OverlayPrefs.isBubbleEnabled(this) ||
+            OverlayPrefs.isBottomHandleEnabled(this) ||
+            OverlayPrefs.isWakeWordEnabled(this)
+    }
+
+    private fun applyFloatingSwitches() {
+        CoupleSyncScheduler.syncSchedule(this)
+        if (!hasAnyFloatingEnabled()) {
+            // Stop foreground service directly so there is zero lingering notification or background banner!
+            stopService(Intent(this, PochaccoOverlayService::class.java))
+            Toast.makeText(this, "已自動停止背景懸浮服務（雙人通知仍會免開程式自動送達）", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Settings.canDrawOverlays(this)) {
+            startOverlayService(PochaccoOverlayService.ACTION_SYNC)
         }
     }
 
@@ -140,15 +191,66 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         syncSwitchViews()
-        refreshPermissionStatus()
+        CoupleSyncScheduler.syncSchedule(this)
+        refreshStatusViews()
     }
 
-    private fun refreshPermissionStatus() {
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun refreshStatusViews() {
         val canDraw = Settings.canDrawOverlays(this)
         txtOverlayStatus.text = if (canDraw) {
-            "✅ 懸浮顯示權限：已開啟！（可直接在桌布漂浮帕恰恰）"
+            "懸浮顯示權限：已開啟"
         } else {
-            "⚠️ 懸浮顯示權限：尚未開啟（點下方按鈕開啟）"
+            "懸浮顯示權限：尚未開啟（請點下方按鈕開啟）"
+        }
+
+        val batteryFree = isIgnoringBatteryOptimizations()
+        btnIgnoreBattery.text = if (batteryFree) {
+            "電池不受限制：已開啟（三星不會休眠本程式）"
+        } else {
+            "設為電池「不受限制」（強烈建議！免開程式收通知必開）"
+        }
+
+        val cfg = OverlayPrefs.getCoupleConfig(this)
+        val ready = cfg.enabled && cfg.dbUrl.isNotBlank() && cfg.roomCode.isNotBlank()
+        if (ready) {
+            val roleLabel = if (cfg.myRole == "partner") "🧑 男生手機" else "👩 女生手機"
+            val (lastMs, lastOk, lastErr) = OverlayPrefs.getLastSyncInfo(this)
+            val syncSuffix = when {
+                lastMs == 0L -> "尚未測試"
+                lastOk -> "最近一次背景檢查成功"
+                else -> "最近連線失敗（$lastErr）"
+            }
+            txtCoupleBgStatus.text =
+                "免開程式雙人通知：已啟用（$roleLabel · 房號 ${cfg.roomCode}）\n狀態：$syncSuffix（關閉懸浮後仍會靜默收件）"
+        } else {
+            txtCoupleBgStatus.text =
+                "免開程式雙人通知：尚未同步房間設定\n（請點下方「立即彈出對話框」→ 右上角設定確認 Firebase 已連線）"
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimizations() {
+        if (isIgnoringBatteryOptimizations()) {
+            Toast.makeText(this, "電池已經是「不受限制」囉！三星不會把帕恰恰休眠", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(this, "請到手機設定 → 應用程式 → 帕恰恰 AI → 電池 → 選擇「不受限制」", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -161,7 +263,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (needed.isEmpty()) {
-            Toast.makeText(this, "通知與麥克風權限都已經開啟囉 ✅", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "通知與麥克風權限都已經開啟囉", Toast.LENGTH_SHORT).show()
         } else {
             ActivityCompat.requestPermissions(this, needed.toTypedArray(), 2001)
         }

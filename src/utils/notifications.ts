@@ -35,6 +35,7 @@ declare global {
         partnerName: string,
         agentName: string
       ) => void;
+      triggerSyncNow?: () => void;
       isNativeSyncActive?: () => boolean;
     };
     __onPochaccoVoiceResult?: (text: string, isFinal: boolean) => void;

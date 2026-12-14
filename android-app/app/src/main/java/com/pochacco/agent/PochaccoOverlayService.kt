@@ -6,7 +6,6 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.annotation.SuppressLint
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -25,7 +24,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
@@ -51,11 +49,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -73,12 +67,13 @@ class PochaccoOverlayService : Service() {
         const val ACTION_STOP = "com.pochacco.agent.ACTION_STOP"
         const val EXTRA_MODE = "embed_mode"
 
+        @Volatile
+        var isOverlayPollerRunning: Boolean = false
+
         private const val BASE_URL = "https://ajenny867523.github.io/pochacco-agent/"
         private const val CHANNEL_OVERLAY = "pochacco_overlay_channel"
-        private const val CHANNEL_REMINDER = "pochacco_reminder_channel_v2"
         private const val NOTIF_ID_FOREGROUND = 1001
 
-        private val ROOM_SANITIZE_REGEX = Regex("[.#$\\[\\]/\\s]+")
         private val WAKE_REGEX = Regex(
             "帕恰|恰恰|帕洽|趴恰|怕恰|爬恰|趴擦|帕查|巴恰|爸恰|拍恰|啪恰|帕佳|帕家|帕差|恰狗|帕狗|pochacco",
             RegexOption.IGNORE_CASE
@@ -143,15 +138,21 @@ class PochaccoOverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!Settings.canDrawOverlays(this)) {
+            CoupleSyncScheduler.syncSchedule(this)
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
         when (intent?.action) {
             ACTION_STOP -> {
+                OverlayPrefs.setBubbleEnabled(this, false)
+                OverlayPrefs.setBottomHandleEnabled(this, false)
+                OverlayPrefs.setWakeWordEnabled(this, false)
                 stopAllSpeech()
                 stopNativeFirebasePoller()
                 removeAllViews()
+                CoupleSyncScheduler.syncSchedule(this)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -186,16 +187,38 @@ class PochaccoOverlayService : Service() {
                 openChatOverlay(mode)
             }
             else -> {
+                CoupleSyncScheduler.syncSchedule(this)
+                if (!shouldKeepServiceAlive()) {
+                    stopServiceIfIdle()
+                    return START_NOT_STICKY
+                }
                 startOverlayForeground()
                 syncTriggerViews()
                 syncNativeFirebasePoller()
-                // Pre-warm hidden WebView so web settings sync immediately once configured
-                ensureChatOverlayView("bottom")
-                notifyOverlayVisible(false)
                 syncWakeWordListener()
             }
         }
-        return START_STICKY
+        return if (shouldKeepServiceAlive()) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun shouldKeepServiceAlive(): Boolean {
+        return OverlayPrefs.isBubbleEnabled(this) ||
+            OverlayPrefs.isBottomHandleEnabled(this) ||
+            (OverlayPrefs.isWakeWordEnabled(this) && hasMicPermission()) ||
+            isBottomTempSummoned ||
+            isChatAttached ||
+            museDockView != null ||
+            centerReminderView != null
+    }
+
+    private fun stopServiceIfIdle() {
+        if (shouldKeepServiceAlive()) return
+        stopAllSpeech()
+        stopNativeFirebasePoller()
+        removeAllViews()
+        CoupleSyncScheduler.syncSchedule(this)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun createNotificationChannels() {
@@ -211,17 +234,7 @@ class PochaccoOverlayService : Service() {
         }
         nm.createNotificationChannel(overlayChannel)
 
-        val reminderChannel = NotificationChannel(
-            CHANNEL_REMINDER,
-            getString(R.string.reminder_channel_name),
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "帕恰恰定時提醒（支援鎖屏中央彈窗與三星手錶震動）"
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0, 220, 120, 220, 120, 300)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
-        nm.createNotificationChannel(reminderChannel)
+        PochaccoAlertHelper.ensureReminderChannel(this)
     }
 
     private fun startOverlayForeground() {
@@ -423,7 +436,11 @@ class PochaccoOverlayService : Service() {
                         gentleHaptic(55L)
                         OverlayPrefs.setBubbleEnabled(this, false)
                         detachFloatingBubble()
-                        startOverlayForeground()
+                        if (shouldKeepServiceAlive()) {
+                            startOverlayForeground()
+                        } else {
+                            stopServiceIfIdle()
+                        }
                     } else if (!moved && event.action == MotionEvent.ACTION_UP) {
                         if (isChatAttached) {
                             closeChatOverlay()
@@ -540,9 +557,9 @@ class PochaccoOverlayService : Service() {
     private fun showMuseDock() {
         stopWakeWordListener()
         if (isChatAttached) {
-            closeChatOverlay()
+            closeChatOverlay(autoStopIfIdle = false)
         }
-        dismissMuseDock()
+        dismissMuseDock(autoStopIfIdle = false)
         if (!Settings.canDrawOverlays(this)) return
 
         gentleHaptic(45L)
@@ -609,7 +626,7 @@ class PochaccoOverlayService : Service() {
                         startMusePochaccoAnim(imgPochacco, excited = false)
                         finishMuseHoldDictation()
                     } else if (event.action == MotionEvent.ACTION_UP) {
-                        dismissMuseDock()
+                        dismissMuseDock(autoStopIfIdle = false)
                         openChatOverlay("bottom")
                     } else {
                         scheduleMuseAutoDismiss(12000L)
@@ -867,11 +884,11 @@ class PochaccoOverlayService : Service() {
 
     private fun deliverMuseHoldResult(spokenText: String) {
         latestMuseTranscript = ""
-        dismissMuseDock()
+        dismissMuseDock(autoStopIfIdle = false)
         openChatOverlay("bottom", autoSendText = spokenText)
     }
 
-    private fun dismissMuseDock() {
+    private fun dismissMuseDock(autoStopIfIdle: Boolean = true) {
         museAutoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
         museAutoDismissRunnable = null
         museLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -886,7 +903,11 @@ class PochaccoOverlayService : Service() {
             }
         }
         museDockView = null
-        syncWakeWordListener()
+        if (autoStopIfIdle && !shouldKeepServiceAlive()) {
+            stopServiceIfIdle()
+        } else {
+            syncWakeWordListener()
+        }
     }
 
     // --- Bottom Hold-to-Talk Bar (enabled permanently if user toggles it on) ---
@@ -906,7 +927,11 @@ class PochaccoOverlayService : Service() {
                 } else {
                     updateBottomBarVisual(recording = false, label = "按住說話 · 點一下開對話")
                 }
-                syncWakeWordListener()
+                if (!shouldKeepServiceAlive()) {
+                    stopServiceIfIdle()
+                } else {
+                    syncWakeWordListener()
+                }
             }
         }
         tempSummonDismissRunnable = r
@@ -1212,8 +1237,8 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun openChatOverlay(mode: String, autoSendText: String? = null) {
-        dismissMuseDock()
-        dismissCenterReminderPopup()
+        dismissMuseDock(autoStopIfIdle = false)
+        dismissCenterReminderPopup(autoStopIfIdle = false)
         stopWakeWordListener()
         if (!autoSendText.isNullOrBlank()) {
             pendingAutoSendText = autoSendText
@@ -1249,7 +1274,7 @@ class PochaccoOverlayService : Service() {
         }
     }
 
-    private fun closeChatOverlay() {
+    private fun closeChatOverlay(autoStopIfIdle: Boolean = true) {
         stopDictation()
         if (!isChatAttached) return
         notifyOverlayVisible(false)
@@ -1263,13 +1288,17 @@ class PochaccoOverlayService : Service() {
         if (OverlayPrefs.isBottomHandleEnabled(this)) {
             bottomHandleView?.visibility = View.VISIBLE
         }
-        mainHandler.postDelayed({ syncWakeWordListener() }, 1000L)
+        if (autoStopIfIdle && !shouldKeepServiceAlive()) {
+            stopServiceIfIdle()
+        } else {
+            mainHandler.postDelayed({ syncWakeWordListener() }, 1000L)
+        }
     }
 
     // --- Center-Screen Big Pochacco Reminder Pop-up (Unlocked Wallpaper & Lock Screen!) ---
 
     private fun showCenterReminderPopup(title: String, body: String) {
-        dismissCenterReminderPopup()
+        dismissCenterReminderPopup(autoStopIfIdle = false)
         if (!Settings.canDrawOverlays(this)) return
 
         val palette = OverlayPrefs.getPalette(this)
@@ -1298,7 +1327,7 @@ class PochaccoOverlayService : Service() {
         btnChat.backgroundTintList = ColorStateList.valueOf(palette.accentSoft)
         btnChat.setTextColor(palette.accentDeep)
         btnChat.setOnClickListener {
-            dismissCenterReminderPopup()
+            dismissCenterReminderPopup(autoStopIfIdle = false)
             openChatOverlay("bottom")
         }
 
@@ -1321,7 +1350,7 @@ class PochaccoOverlayService : Service() {
         }
     }
 
-    private fun dismissCenterReminderPopup() {
+    private fun dismissCenterReminderPopup(autoStopIfIdle: Boolean = true) {
         centerReminderAnim?.cancel()
         centerReminderAnim = null
         centerReminderView?.let {
@@ -1331,70 +1360,13 @@ class PochaccoOverlayService : Service() {
             }
         }
         centerReminderView = null
+        if (autoStopIfIdle && !shouldKeepServiceAlive()) {
+            stopServiceIfIdle()
+        }
     }
 
-    @Suppress("DEPRECATION")
     private fun fireNativeReminderNotification(title: String, body: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-        val alertIntent = Intent(this, ReminderAlertActivity::class.java).apply {
-            putExtra(ReminderAlertActivity.EXTRA_TITLE, title)
-            putExtra(ReminderAlertActivity.EXTRA_BODY, body)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        val reqCode = (System.currentTimeMillis() % 10000).toInt()
-        val fullScreenPI = PendingIntent.getActivity(
-            this,
-            reqCode,
-            alertIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val notifId = (System.currentTimeMillis() % 100000).toInt()
-        val notif = NotificationCompat.Builder(this, CHANNEL_REMINDER)
-            .setSmallIcon(R.drawable.ic_launcher_pochacco)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .setAutoCancel(true)
-            .setTimeoutAfter(3000L)
-            .setContentIntent(fullScreenPI)
-            .setFullScreenIntent(fullScreenPI, true)
-            .build()
-
-        nm.notify(notifId, notif)
-        // Belt-and-suspenders auto-dismiss after 3.2s so Samsung notification bar stays clean!
-        mainHandler.postDelayed({
-            try {
-                nm.cancel(notifId)
-            } catch (_: Exception) {
-            }
-        }, 3200L)
-
-        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val isLockedOrOff = km.isKeyguardLocked || !pm.isInteractive
-
-        if (isLockedOrOff) {
-            try {
-                val wl = pm.newWakeLock(
-                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                    "PochaccoAgent:ReminderWake"
-                )
-                wl.acquire(4500L)
-            } catch (_: Exception) {
-            }
-            try {
-                startActivity(alertIntent)
-            } catch (_: Exception) {
-            }
-        } else {
-            showCenterReminderPopup(title, body)
-        }
+        PochaccoAlertHelper.fireAlert(this, title, body)
     }
 
     // --- Native SpeechRecognizer: In-chat Mic & Background Wake Word ("帕恰恰") ---
@@ -1642,23 +1614,28 @@ class PochaccoOverlayService : Service() {
         speechRecognizer = null
     }
 
-    // --- Pure Native Kotlin Background Firebase Sync (Works even when bubble is dismissed or app is closed!) ---
+    // --- Unified Firebase Sync (Active 4s poller while floating + silent AlarmManager when stopped!) ---
 
     private fun syncNativeFirebasePoller() {
+        CoupleSyncScheduler.syncSchedule(this)
         val cfg = OverlayPrefs.getCoupleConfig(this)
         val ready = cfg.enabled && cfg.dbUrl.isNotBlank() && cfg.roomCode.isNotBlank()
         if (!ready) {
             stopNativeFirebasePoller()
             return
         }
-        if (firebasePoller != null && !firebasePoller!!.isShutdown) return
+        if (firebasePoller != null && !firebasePoller!!.isShutdown) {
+            isOverlayPollerRunning = true
+            return
+        }
 
         val exec = Executors.newSingleThreadScheduledExecutor()
         firebasePoller = exec
+        isOverlayPollerRunning = true
         exec.scheduleWithFixedDelay(
             {
                 try {
-                    pollFirebaseOnce()
+                    CoupleFirebaseSyncer.pollAndNotify(this@PochaccoOverlayService)
                 } catch (_: Exception) {
                 }
             },
@@ -1669,128 +1646,12 @@ class PochaccoOverlayService : Service() {
     }
 
     private fun stopNativeFirebasePoller() {
+        isOverlayPollerRunning = false
         try {
             firebasePoller?.shutdownNow()
         } catch (_: Exception) {
         }
         firebasePoller = null
-    }
-
-    private fun formatPersonLabel(person: String, cfg: CoupleSyncConfig): String {
-        val emoji = if (person == "me") "👩" else "🧑"
-        if (person == cfg.myRole) return "$emoji 我"
-        val otherName = if (person == "me") {
-            if (cfg.meName.isNotBlank() && cfg.meName != "我") cfg.meName else "女朋友"
-        } else {
-            if (cfg.partnerName.isNotBlank() && cfg.partnerName != "我") cfg.partnerName else "男朋友"
-        }
-        return "$emoji $otherName"
-    }
-
-    private fun formatTargetLabel(target: String, cfg: CoupleSyncConfig): String {
-        if (target == "both") return "兩個人"
-        return formatPersonLabel(target, cfg)
-    }
-
-    private fun pollFirebaseOnce() {
-        val cfg = OverlayPrefs.getCoupleConfig(this)
-        if (!cfg.enabled || cfg.dbUrl.isBlank() || cfg.roomCode.isBlank()) return
-
-        var base = cfg.dbUrl.trim().trimEnd('/')
-        if (!base.startsWith("http://", ignoreCase = true) && !base.startsWith("https://", ignoreCase = true)) {
-            base = "https://$base"
-        }
-        val safeRoom = ROOM_SANITIZE_REGEX.replace(cfg.roomCode.trim(), "-").take(48)
-        if (safeRoom.length < 3) return
-        val encodedRoom = URLEncoder.encode(safeRoom, "UTF-8").replace("+", "%20")
-        val endpoint = "$base/rooms/$encodedRoom.json"
-
-        var conn: HttpURLConnection? = null
-        val body: String
-        try {
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("Accept", "application/json")
-            }
-            if (conn.responseCode !in 200..299) return
-            body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            conn?.disconnect()
-        }
-
-        val trimmed = body.trim()
-        if (trimmed.isEmpty() || trimmed == "null" || !trimmed.startsWith("{")) return
-
-        val root = JSONObject(trimmed)
-        val now = System.currentTimeMillis()
-
-        // 1. Check incoming partner pings ("傳愛你給女朋友 / 男朋友")
-        val pingsObj = root.optJSONObject("pings")
-        if (pingsObj != null) {
-            val keys = pingsObj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val p = pingsObj.optJSONObject(key) ?: continue
-                val id = p.optString("id", key).ifBlank { key }
-                val from = p.optString("from", "")
-                val to = p.optString("to", "")
-                val text = p.optString("text", "").trim()
-                val createdAt = p.optLong("createdAt", 0L)
-
-                if (text.isEmpty() || from.isEmpty()) continue
-                if (from == cfg.myRole) continue
-                if (to != cfg.myRole && to != "both") continue
-                if (createdAt > 0L && now - createdAt >= 30 * 60_000L) continue
-                if (OverlayPrefs.hasSeenPing(this, id)) continue
-
-                OverlayPrefs.markPingSeen(this, id)
-                val senderLabel = formatPersonLabel(from, cfg)
-                val notifTitle = "$senderLabel 託${cfg.agentName}對你說"
-                mainHandler.post {
-                    fireNativeReminderNotification(notifTitle, text)
-                }
-            }
-        }
-
-        // 2. Check due shared reminders aimed at this phone's user or 'both'
-        val remList = mutableListOf<JSONObject>()
-        val rawRems = root.opt("reminders")
-        when (rawRems) {
-            is JSONArray -> {
-                for (i in 0 until rawRems.length()) {
-                    rawRems.optJSONObject(i)?.let { remList.add(it) }
-                }
-            }
-            is JSONObject -> {
-                val keys = rawRems.keys()
-                while (keys.hasNext()) {
-                    rawRems.optJSONObject(keys.next())?.let { remList.add(it) }
-                }
-            }
-        }
-
-        for (r in remList) {
-            val id = r.optString("id", "").trim()
-            val titleText = r.optString("title", "").trim()
-            val completed = r.optBoolean("completed", false)
-            val triggerAt = r.optLong("triggerAt", 0L)
-            val target = r.optString("target", "both")
-
-            if (id.isEmpty() || titleText.isEmpty() || completed || triggerAt <= 0L) continue
-            if (triggerAt > now) continue
-            if (now - triggerAt >= 30 * 60_000L) continue
-            if (target != cfg.myRole && target != "both") continue
-            if (OverlayPrefs.hasNotifiedReminder(this, id)) continue
-
-            OverlayPrefs.markReminderNotified(this, id)
-            val who = formatTargetLabel(target, cfg)
-            val notifTitle = "${cfg.agentName}提醒（給 $who）"
-            mainHandler.post {
-                fireNativeReminderNotification(notifTitle, titleText)
-            }
-        }
     }
 
     inner class PochaccoJsBridge {
@@ -1849,9 +1710,13 @@ class PochaccoOverlayService : Service() {
                     "bottom" -> OverlayPrefs.setBottomHandleEnabled(this@PochaccoOverlayService, enabled)
                     "wakeWord" -> OverlayPrefs.setWakeWordEnabled(this@PochaccoOverlayService, enabled)
                 }
-                startOverlayForeground()
                 syncTriggerViews()
                 syncWakeWordListener()
+                if (shouldKeepServiceAlive()) {
+                    startOverlayForeground()
+                } else {
+                    stopServiceIfIdle()
+                }
             }
         }
 
@@ -1885,10 +1750,21 @@ class PochaccoOverlayService : Service() {
                     agentName = agentName
                 )
             )
-            mainHandler.post {
-                startOverlayForeground()
-                syncNativeFirebasePoller()
+            CoupleSyncScheduler.syncSchedule(this@PochaccoOverlayService)
+            if (enabled && dbUrl.isNotBlank() && roomCode.isNotBlank()) {
+                CoupleSyncScheduler.triggerImmediateCheck(this@PochaccoOverlayService, forceFullFetch = true)
             }
+            mainHandler.post {
+                if (shouldKeepServiceAlive()) {
+                    startOverlayForeground()
+                    syncNativeFirebasePoller()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun triggerSyncNow() {
+            CoupleSyncScheduler.triggerImmediateCheck(this@PochaccoOverlayService, forceFullFetch = true)
         }
 
         @JavascriptInterface
@@ -1900,19 +1776,20 @@ class PochaccoOverlayService : Service() {
         @JavascriptInterface
         fun openSettingsActivity() {
             mainHandler.post {
-                closeChatOverlay()
+                closeChatOverlay(autoStopIfIdle = false)
                 val i = Intent(this@PochaccoOverlayService, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 startActivity(i)
+                stopServiceIfIdle()
             }
         }
     }
 
     private fun removeAllViews() {
-        dismissMuseDock()
-        dismissCenterReminderPopup()
-        closeChatOverlay()
+        dismissMuseDock(autoStopIfIdle = false)
+        dismissCenterReminderPopup(autoStopIfIdle = false)
+        closeChatOverlay(autoStopIfIdle = false)
         detachFloatingBubble()
         detachBottomHandle()
         chatWebView?.destroy()
@@ -1924,6 +1801,7 @@ class PochaccoOverlayService : Service() {
         stopAllSpeech()
         stopNativeFirebasePoller()
         removeAllViews()
+        CoupleSyncScheduler.syncSchedule(this)
         super.onDestroy()
     }
 }

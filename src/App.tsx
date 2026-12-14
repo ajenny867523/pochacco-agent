@@ -495,7 +495,9 @@ export function App() {
       setReminders((prev) => {
         const next = [newRem, ...prev];
         if (isCoupleSyncConfigured) {
-          pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+          pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next).then(() => {
+            window.PochaccoAndroid?.triggerSyncNow?.();
+          });
         }
         return next;
       });
