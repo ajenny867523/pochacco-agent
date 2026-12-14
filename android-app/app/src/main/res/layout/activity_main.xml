@@ -116,8 +116,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:checked="true"
-                android:text="⬆️ 螢幕最底部「呼叫帕恰恰」小拉把（像 Muse 從底下探頭）"
+                android:checked="false"
+                android:text="⬆️ 常駐螢幕最底部「呼叫帕恰恰」小拉把（預設關閉以免擋字）"
+                android:textColor="@color/pochacco_ink"
+                android:textSize="13.5sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchWakeWord"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:checked="false"
+                android:text="🎙️ 喊「帕恰恰」自動從底部彈出（語音喚醒，需麥克風權限）"
                 android:textColor="@color/pochacco_ink"
                 android:textSize="13.5sp" />
         </LinearLayout>

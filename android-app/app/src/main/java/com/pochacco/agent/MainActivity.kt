@@ -20,6 +20,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtOverlayStatus: TextView
     private lateinit var switchBubble: SwitchCompat
     private lateinit var switchBottom: SwitchCompat
+    private lateinit var switchWakeWord: SwitchCompat
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,9 +37,11 @@ class MainActivity : AppCompatActivity() {
         txtOverlayStatus = findViewById(R.id.txtOverlayStatus)
         switchBubble = findViewById(R.id.switchFloatingBubble)
         switchBottom = findViewById(R.id.switchBottomHandle)
+        switchWakeWord = findViewById(R.id.switchWakeWord)
 
         switchBubble.isChecked = OverlayPrefs.isBubbleEnabled(this)
         switchBottom.isChecked = OverlayPrefs.isBottomHandleEnabled(this)
+        switchWakeWord.isChecked = OverlayPrefs.isWakeWordEnabled(this)
 
         switchBubble.setOnCheckedChangeListener { _, checked ->
             OverlayPrefs.setBubbleEnabled(this, checked)
@@ -49,6 +52,20 @@ class MainActivity : AppCompatActivity() {
 
         switchBottom.setOnCheckedChangeListener { _, checked ->
             OverlayPrefs.setBottomHandleEnabled(this, checked)
+            if (Settings.canDrawOverlays(this)) {
+                startOverlayService(PochaccoOverlayService.ACTION_SYNC)
+            }
+        }
+
+        switchWakeWord.setOnCheckedChangeListener { _, checked ->
+            if (checked && ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestRuntimePermissions()
+            }
+            OverlayPrefs.setWakeWordEnabled(this, checked)
             if (Settings.canDrawOverlays(this)) {
                 startOverlayService(PochaccoOverlayService.ACTION_SYNC)
             }

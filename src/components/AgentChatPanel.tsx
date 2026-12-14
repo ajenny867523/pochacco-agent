@@ -87,6 +87,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [tab, setTab] = useState<'chat' | 'reminders' | 'memories'>('chat');
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
+  const [voiceHint, setVoiceHint] = useState<string | null>(null);
+  const [isTypingFocused, setIsTypingFocused] = useState(false);
 
   // Manual reminder form
   const [remTitle, setRemTitle] = useState('');
@@ -104,7 +106,35 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     if (tab === 'chat') {
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isThinking, tab]);
+  }, [messages, isThinking, tab, isTypingFocused]);
+
+  // Listen to native Android SpeechRecognizer callbacks when running inside APK overlay
+  useEffect(() => {
+    window.__onPochaccoVoiceResult = (text: string, isFinal: boolean) => {
+      if (text) {
+        setInput(text);
+      }
+      if (isFinal) {
+        setIsListening(false);
+        setVoiceHint(null);
+      }
+    };
+    window.__onPochaccoVoiceState = (listening: boolean, errorMsg?: string) => {
+      setIsListening(listening);
+      if (errorMsg) {
+        setVoiceHint(errorMsg);
+        window.setTimeout(() => setVoiceHint(null), 3200);
+      } else if (listening) {
+        setVoiceHint('🎙️ 正在聽你說話...');
+      } else {
+        setVoiceHint(null);
+      }
+    };
+    return () => {
+      window.__onPochaccoVoiceResult = undefined;
+      window.__onPochaccoVoiceState = undefined;
+    };
+  }, []);
 
   const activeReminders = reminders.filter((r) => !r.completed).sort((a, b) => a.triggerAt - b.triggerAt);
   const completedReminders = reminders.filter((r) => r.completed);
@@ -118,19 +148,36 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   };
 
   const toggleVoiceInput = () => {
+    // 1. Prefer native Android SpeechRecognizer inside our Samsung APK!
+    if (window.PochaccoAndroid?.startVoiceInput) {
+      if (isListening) {
+        window.PochaccoAndroid.stopVoiceInput?.();
+        setIsListening(false);
+        setVoiceHint(null);
+      } else {
+        setVoiceHint('🎙️ 正在啟動語音辨識...');
+        setIsListening(true);
+        window.PochaccoAndroid.startVoiceInput();
+      }
+      return;
+    }
+
+    // 2. Fallback to browser Web Speech API (Chrome)
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
         .SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      alert('目前瀏覽器不支援語音輸入，建議在三星手機 Chrome 開啟即可使用語音！');
+      setVoiceHint('請先更新安裝新版帕恰恰 APK，或在 Chrome 開啟即可使用語音輸入喔！');
+      window.setTimeout(() => setVoiceHint(null), 3500);
       return;
     }
 
     if (isListening && recognitionRef.current) {
       recognitionRef.current.stop();
       setIsListening(false);
+      setVoiceHint(null);
       return;
     }
 
@@ -153,10 +200,18 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
         setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
       }
     };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
+    rec.onerror = () => {
+      setIsListening(false);
+      setVoiceHint('語音辨識沒聽清楚，再試一次吧！');
+      window.setTimeout(() => setVoiceHint(null), 2500);
+    };
+    rec.onend = () => {
+      setIsListening(false);
+      setVoiceHint(null);
+    };
     recognitionRef.current = rec;
     setIsListening(true);
+    setVoiceHint('🎙️ 正在聽你說話...');
     rec.start();
   };
 
@@ -185,7 +240,11 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const isBottom = variant === 'bottom';
 
   return (
-    <div className={`agent-panel ${isBottom ? 'agent-panel-bottom' : 'agent-panel-bubble'}`}>
+    <div
+      className={`agent-panel ${isBottom ? 'agent-panel-bottom' : 'agent-panel-bubble'} ${
+        isTypingFocused ? 'is-keyboard-open' : ''
+      }`}
+    >
       {/* Peeking 3D Pochacco Header */}
       <div className={`agent-header ${isBottom ? 'is-peeking' : 'is-compact'}`}>
         {isBottom && <div className="sheet-grabber" onClick={onClose} />}
@@ -304,6 +363,22 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                     ))}
                   </div>
 
+                  {msg.sources && msg.sources.length > 0 && (
+                    <div className="source-chips">
+                      {msg.sources.map((src, idx) => (
+                        <a
+                          key={idx}
+                          href={src.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="source-chip"
+                        >
+                          🌐 {src.title}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Sentinel-style Confirmation Card */}
                   {msg.action && (
                     <div className={`sentinel-card status-${msg.action.status}`}>
@@ -398,6 +473,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             ))}
           </div>
 
+          {voiceHint && <div className="voice-status-bar">{voiceHint}</div>}
+
           <form className="chat-composer" onSubmit={handleSubmit}>
             <button
               type="button"
@@ -410,6 +487,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             <input
               type="text"
               value={input}
+              onFocus={() => setIsTypingFocused(true)}
+              onBlur={() => setIsTypingFocused(false)}
               onChange={(e) => setInput(e.target.value)}
               placeholder={`跟${soul.agentName}說點什麼或設提醒...`}
             />

@@ -11,23 +11,9 @@ import {
 export interface AiReplyResult {
   text: string;
   action?: PendingAction;
+  sources?: Array<{ title: string; url: string }>;
   tokensUsed: number;
   usedRealApi: boolean;
-}
-
-interface StructuredGeminiOutput {
-  reply?: string;
-  intent?: 'none' | 'create_reminder' | 'save_memory';
-  reminder?: {
-    title?: string;
-    isoTime?: string;
-    offsetMinutes?: number;
-    target?: ReminderTarget;
-  };
-  memory?: {
-    category?: MemoryItem['category'];
-    content?: string;
-  };
 }
 
 export function getEnvGeminiKey(): string {
@@ -240,20 +226,17 @@ function buildSystemPrompt(
     .map((r) => `- ${formatTimeLabel(r.triggerAt)} 給${targetLabel(r.target, soul)}：${r.title}`)
     .join('\n');
 
-  const nowIso = new Date().toISOString();
   const nowLocal = new Date().toLocaleString('zh-TW', { hour12: false });
 
   return [
     `你是「${soul.agentName}」，給「${soul.meName}」和「${soul.partnerName}」兩人私密使用的專屬 3D 帕恰狗 AI 小助理。`,
-    `目前說話者：「${speaker}」（另一半是「${partner}」，activePerson="${activePerson}"）。`,
-    `現在本地時間：${nowLocal}（ISO: ${nowIso}）。`,
+    `目前說話者：「${speaker}」（另一半是「${partner}」）。`,
+    `現在本地時間：${nowLocal}。`,
     `說話風格：${toneDesc}`,
-    `請一律回傳純 JSON（不要加 markdown 區塊），格式如下：`,
-    `{"reply":"繁體中文簡短可愛回覆（適合手機閱讀）","intent":"none"|"create_reminder"|"save_memory","reminder":{"title":"提醒內容","offsetMinutes":10,"isoTime":"可選ISO時間","target":"me"|"partner"|"both"},"memory":{"category":"food"|"date"|"todo"|"note","content":"要記住的重點"}}`,
-    `規則：`,
-    `- 只有使用者明確想設定提醒/鬧鐘時 intent 才設為 "create_reminder"，並於 reply 請對方點下方確認按鈕。`,
-    `- 只有使用者明確想記下某件喜好、餐廳、紀念日或待辦時 intent 才設為 "save_memory"。`,
-    `- 一般問問題、聊天、查詢已存記憶或提醒時，intent 設為 "none"，並直接從以下資料或知識回答。`,
+    `回答原則：使用繁體中文，簡短好讀（適合手機螢幕閱讀），不要輸出 JSON 或程式碼區塊。`,
+    soul.enableWebSearch
+      ? '你已經開啟 Google 即時聯網搜尋功能，遇到需要最新資訊（天氣、餐廳、新聞、電影、價格、營業時間等）請直接上網搜尋並整理重點回覆！'
+      : '',
     memLines ? `兩人的共同記憶：\n${memLines}` : '',
     remLines ? `目前待辦提醒：\n${remLines}` : '',
   ]
@@ -261,78 +244,76 @@ function buildSystemPrompt(
     .join('\n');
 }
 
-function parseStructuredOutput(
-  rawText: string,
-  fallbackAction: PendingAction | undefined,
-  activePerson: PersonId
-): { reply: string; action?: PendingAction } {
-  const cleaned = rawText
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```\s*$/i, '')
-    .trim();
+interface GeminiApiResponse {
+  candidates?: Array<{
+    content?: { parts?: Array<{ text?: string }> };
+    groundingMetadata?: {
+      groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+    };
+  }>;
+  usageMetadata?: { totalTokenCount?: number };
+  error?: { message?: string; code?: number } | string;
+}
 
-  try {
-    const parsed = JSON.parse(cleaned) as StructuredGeminiOutput;
-    const reply = (parsed.reply || '').trim() || rawText;
+async function callGeminiOnce(params: {
+  model: string;
+  localKey: string;
+  cloudProxyReady: boolean;
+  systemText: string;
+  contents: Array<{ role: string; parts: Array<{ text: string }> }>;
+  useWebSearch: boolean;
+}): Promise<{ ok: boolean; status: number; data: GeminiApiResponse; errorMsg?: string }> {
+  const { model, localKey, cloudProxyReady, systemText, contents, useWebSearch } = params;
 
-    if (parsed.intent === 'create_reminder' && parsed.reminder?.title) {
-      let triggerAt = Date.now() + 10 * 60_000;
-      if (parsed.reminder.isoTime) {
-        const ts = Date.parse(parsed.reminder.isoTime);
-        if (!Number.isNaN(ts) && ts > Date.now() - 60_000) {
-          triggerAt = ts;
-        }
-      } else if (typeof parsed.reminder.offsetMinutes === 'number' && parsed.reminder.offsetMinutes > 0) {
-        triggerAt = Date.now() + parsed.reminder.offsetMinutes * 60_000;
-      } else if (fallbackAction?.reminderDraft) {
-        triggerAt = fallbackAction.reminderDraft.triggerAt;
-      }
-
-      const validTarget: ReminderTarget =
-        parsed.reminder.target === 'me' ||
-        parsed.reminder.target === 'partner' ||
-        parsed.reminder.target === 'both'
-          ? parsed.reminder.target
-          : activePerson;
-
-      return {
-        reply,
-        action: {
-          id: `act-${Date.now()}`,
-          type: 'create_reminder',
-          status: 'pending',
-          reminderDraft: {
-            title: parsed.reminder.title.trim(),
-            triggerAt,
-            target: validTarget,
-          },
-        },
-      };
-    }
-
-    if (parsed.intent === 'save_memory' && parsed.memory?.content) {
-      const cat = parsed.memory.category;
-      const validCat: MemoryItem['category'] =
-        cat === 'food' || cat === 'date' || cat === 'todo' || cat === 'note' ? cat : 'note';
-      return {
-        reply,
-        action: {
-          id: `act-${Date.now()}`,
-          type: 'save_memory',
-          status: 'pending',
-          memoryDraft: {
-            category: validCat,
-            content: parsed.memory.content.trim(),
-          },
-        },
-      };
-    }
-
-    return { reply, action: fallbackAction };
-  } catch {
-    return { reply: rawText, action: fallbackAction };
+  const payload: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: systemText }] },
+    contents,
+    generationConfig: {
+      temperature: 0.72,
+      maxOutputTokens: 480,
+    },
+  };
+  if (useWebSearch) {
+    payload.tools = [{ google_search: {} }];
   }
+
+  if (localKey) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(localKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as GeminiApiResponse;
+    if (!res.ok) {
+      const msg =
+        typeof data.error === 'string'
+          ? data.error
+          : data.error?.message || `HTTP ${res.status}`;
+      return { ok: false, status: res.status, data, errorMsg: msg };
+    }
+    return { ok: true, status: res.status, data };
+  }
+
+  if (cloudProxyReady) {
+    const res = await fetch('./api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, systemText, contents, useWebSearch }),
+    });
+    const data = (await res.json().catch(() => ({}))) as GeminiApiResponse;
+    if (!res.ok) {
+      const msg = typeof data.error === 'string' ? data.error : `HTTP ${res.status}`;
+      return { ok: false, status: res.status, data, errorMsg: msg };
+    }
+    return { ok: true, status: res.status, data };
+  }
+
+  return { ok: false, status: 0, data: {}, errorMsg: '尚未設定 Gemini API Key' };
 }
 
 export async function testGeminiConnection(
@@ -343,44 +324,40 @@ export async function testGeminiConnection(
   const model = soul.geminiModel || 'gemini-3.5-flash-lite';
 
   try {
-    if (localKey) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          model
-        )}:generateContent?key=${encodeURIComponent(localKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: '請用五個字打招呼' }] }],
-            generationConfig: { maxOutputTokens: 32 },
-          }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        return { ok: false, message: data?.error?.message || `HTTP ${res.status}` };
-      }
+    const attempt = await callGeminiOnce({
+      model,
+      localKey,
+      cloudProxyReady,
+      systemText: '你是可愛小助理，簡短回應。',
+      contents: [{ role: 'user', parts: [{ text: '打個招呼' }] }],
+      useWebSearch: false,
+    });
+
+    if (attempt.ok) {
       return { ok: true, message: `連線成功！已接通 ${model}` };
     }
 
-    if (cloudProxyReady) {
-      const res = await fetch('./api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model,
-          contents: [{ role: 'user', parts: [{ text: '打個招呼' }] }],
-        }),
+    // If primary model is experiencing temporary high demand, test fallback automatically
+    if (attempt.status === 503 || attempt.status === 429) {
+      const fallbackModel =
+        model === 'gemini-3.5-flash-lite' ? 'gemini-2.5-flash-lite' : 'gemini-3.5-flash-lite';
+      const fallback = await callGeminiOnce({
+        model: fallbackModel,
+        localKey,
+        cloudProxyReady,
+        systemText: '簡短打招呼',
+        contents: [{ role: 'user', parts: [{ text: '嗨' }] }],
+        useWebSearch: false,
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        return { ok: false, message: data?.error || `HTTP ${res.status}` };
+      if (fallback.ok) {
+        return {
+          ok: true,
+          message: `金鑰有效！(${model} 目前高峰繁忙，聊天時會自動切換 ${fallbackModel} 備援)`,
+        };
       }
-      return { ok: true, message: `雲端代理連線成功（${model}）` };
     }
 
-    return { ok: false, message: '尚未填入 Gemini API Key' };
+    return { ok: false, message: attempt.errorMsg || '連線失敗' };
   } catch (err) {
     return {
       ok: false,
@@ -422,7 +399,9 @@ export async function askPochacco(params: {
   }
 
   const localKey = getEffectiveLocalKey(soul);
-  const model = soul.geminiModel || 'gemini-3.5-flash-lite';
+  const primaryModel = soul.geminiModel || 'gemini-3.5-flash-lite';
+  const fallbackModel =
+    primaryModel === 'gemini-3.5-flash-lite' ? 'gemini-2.5-flash-lite' : 'gemini-3.5-flash-lite';
 
   // Super Token-Saver Fast-Path: handle clear reminder/memory commands locally with 0 API tokens!
   const { greet: fastGreet, end: fastEnd } = tonePrefix(soul, activePerson);
@@ -452,72 +431,88 @@ export async function askPochacco(params: {
         parts: [{ text: m.text }],
       }));
       const contents = [...recentTurns, { role: 'user', parts: [{ text: trimmed }] }];
+      const wantSearch = soul.enableWebSearch !== false;
 
-      let data: {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        usageMetadata?: { totalTokenCount?: number };
-        error?: { message?: string } | string;
-      };
+      let res = await callGeminiOnce({
+        model: primaryModel,
+        localKey,
+        cloudProxyReady,
+        systemText,
+        contents,
+        useWebSearch: wantSearch,
+      });
 
-      if (localKey) {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-            model
-          )}:generateContent?key=${encodeURIComponent(localKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemText }] },
-              contents,
-              generationConfig: {
-                temperature: 0.72,
-                maxOutputTokens: 420,
-                responseMimeType: 'application/json',
-              },
-            }),
-          }
-        );
-        data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          const msg =
-            typeof data.error === 'string'
-              ? data.error
-              : data.error?.message || `HTTP ${res.status}`;
-          throw new Error(msg);
-        }
-      } else {
-        const res = await fetch('./api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, systemText, contents }),
+      // If google_search tool caused 400 on a specific model, retry cleanly without search tool
+      if (!res.ok && res.status === 400 && wantSearch) {
+        res = await callGeminiOnce({
+          model: primaryModel,
+          localKey,
+          cloudProxyReady,
+          systemText,
+          contents,
+          useWebSearch: false,
         });
-        data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          const msg = typeof data.error === 'string' ? data.error : `HTTP ${res.status}`;
-          throw new Error(msg);
+      }
+
+      // If temporary high demand (503/429), wait briefly and auto-fallback to backup model!
+      if (!res.ok && (res.status === 503 || res.status === 429)) {
+        await new Promise((r) => setTimeout(r, 900));
+        res = await callGeminiOnce({
+          model: fallbackModel,
+          localKey,
+          cloudProxyReady,
+          systemText,
+          contents,
+          useWebSearch: wantSearch,
+        });
+        if (!res.ok && res.status === 400 && wantSearch) {
+          res = await callGeminiOnce({
+            model: fallbackModel,
+            localKey,
+            cloudProxyReady,
+            systemText,
+            contents,
+            useWebSearch: false,
+          });
         }
       }
 
-      const rawText =
-        data?.candidates?.[0]?.content?.parts
+      if (!res.ok) {
+        throw new Error(res.errorMsg || `HTTP ${res.status}`);
+      }
+
+      const candidate = res.data?.candidates?.[0];
+      const replyText =
+        candidate?.content?.parts
           ?.map((p) => p.text || '')
           .join('')
           .trim() || '汪！我剛剛走神了一下，可以再跟我說一次嗎？';
 
-      const parsed = parseStructuredOutput(rawText, localAction, activePerson);
-      const tokensUsed = Number(data?.usageMetadata?.totalTokenCount || 350);
+      const rawChunks = candidate?.groundingMetadata?.groundingChunks || [];
+      const sources = rawChunks
+        .map((c) => ({
+          title: c.web?.title || '網頁來源',
+          url: c.web?.uri || '',
+        }))
+        .filter((s) => Boolean(s.url))
+        .slice(0, 3);
+
+      const tokensUsed = Number(res.data?.usageMetadata?.totalTokenCount || 350);
 
       return {
-        text: parsed.reply,
-        action: parsed.action,
+        text: replyText,
+        sources: sources.length > 0 ? sources : undefined,
         tokensUsed,
         usedRealApi: true,
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : '連線失敗';
+      const friendly =
+        /high demand|503|429|overloaded/i.test(message)
+          ? 'Google 免費伺服器剛剛好多人同時在用（暫時尖峰壅塞），等 3 秒再傳一次就可以了喔！🐶'
+          : `連線 Gemini API 時遇到小狀況（${message}）。請到右上角「設定」點「測試連線」檢查喔！`;
       return {
-        text: `連線 Gemini API 時遇到小狀況（${message}）。請到右上角「設定」點「測試連線」檢查 API Key 或切換模型喔！`,
+        text: friendly,
         action: localAction,
         tokensUsed: 0,
         usedRealApi: false,
@@ -528,25 +523,6 @@ export async function askPochacco(params: {
   // Zero-Key Smart Demo Mode
   await new Promise((r) => setTimeout(r, 420));
   const { greet, end } = tonePrefix(soul, activePerson);
-
-  if (reminderDraft) {
-    const who = targetLabel(reminderDraft.target, soul);
-    return {
-      text: `${greet}我幫你整理好提醒囉！時間到手機跟三星手錶都會通知「${who}」～確認沒問題就點下方按鈕吧！${end}`,
-      action: localAction,
-      tokensUsed: 0,
-      usedRealApi: false,
-    };
-  }
-
-  if (memoryDraft) {
-    return {
-      text: `${greet}要把「${memoryDraft.content}」收進你們兩人的共同記憶小本本嗎？點一下確認我就幫你好好記住！${end}`,
-      action: localAction,
-      tokensUsed: 0,
-      usedRealApi: false,
-    };
-  }
 
   if (/記了什麼|記得什麼|想吃|口袋名單|記憶|約會/.test(trimmed)) {
     if (memories.length === 0) {
@@ -589,14 +565,14 @@ export async function askPochacco(params: {
 
   if (/你好|哈囉|早安|午安|晚安|嗨|hi|hello/i.test(trimmed)) {
     return {
-      text: `${greet}我在這裡陪你唷🐶！隨時可以叫我設提醒、記下你們想去的地方，或在設定貼上 Gemini API Key 解鎖全能問答～${end}`,
+      text: `${greet}我在這裡陪你唷🐶！隨時可以叫我設提醒、記下你們想去的地方，或在設定貼上 Gemini API Key 解鎖聯網問答～${end}`,
       tokensUsed: 0,
       usedRealApi: false,
     };
   }
 
   return {
-    text: `${greet}我現在是「免 Key 體驗模式」（0 Token 消耗），已經支援：\n1️⃣ 自然語言設提醒（例：10秒後提醒我測手錶）\n2️⃣ 儲存＆查詢兩人共同記憶（例：記住想吃拉麵）\n\n你已經拿到 Gemini API Key 的話，只要點右上角「設定」貼上去再按「測試連線」，我立刻就能變身完全體帕恰狗 AI 囉！${end}`,
+    text: `${greet}我現在是「免 Key 體驗模式」（0 Token 消耗），已經支援：\n1️⃣ 自然語言設提醒（例：10秒後提醒我測手錶）\n2️⃣ 儲存＆查詢兩人共同記憶（例：記住想吃拉麵）\n\n貼上 Gemini API Key 後就能上網查資料、聊任何問題囉！${end}`,
     tokensUsed: 0,
     usedRealApi: false,
   };

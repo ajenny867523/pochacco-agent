@@ -21,9 +21,24 @@ export async function POST(request: Request): Promise<Response> {
       model?: string;
       systemText?: string;
       contents?: unknown[];
+      useWebSearch?: boolean;
     };
 
     const model = body.model || 'gemini-3.5-flash-lite';
+    const payload: Record<string, unknown> = {
+      systemInstruction: body.systemText
+        ? { parts: [{ text: body.systemText }] }
+        : undefined,
+      contents: body.contents || [],
+      generationConfig: {
+        temperature: 0.72,
+        maxOutputTokens: 480,
+      },
+    };
+    if (body.useWebSearch !== false) {
+      payload.tools = [{ google_search: {} }];
+    }
+
     const upstream = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         model
@@ -31,17 +46,7 @@ export async function POST(request: Request): Promise<Response> {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: body.systemText
-            ? { parts: [{ text: body.systemText }] }
-            : undefined,
-          contents: body.contents || [],
-          generationConfig: {
-            temperature: 0.72,
-            maxOutputTokens: 420,
-            responseMimeType: 'application/json',
-          },
-        }),
+        body: JSON.stringify(payload),
       }
     );
 

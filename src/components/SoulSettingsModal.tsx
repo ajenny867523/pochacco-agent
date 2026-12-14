@@ -239,6 +239,18 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
               </div>
             </div>
 
+            <label className="toggle-row">
+              <div>
+                <strong>🌐 開啟 Google 即時上網查資料</strong>
+                <p>問天氣、餐廳評價、最新新聞或價格時，帕恰恰會直接連網搜尋</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={soul.enableWebSearch !== false}
+                onChange={(e) => onUpdateSoul({ enableWebSearch: e.target.checked })}
+              />
+            </label>
+
             <button
               type="button"
               className="link-btn"

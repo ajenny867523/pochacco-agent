@@ -13,7 +13,30 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
 }
 
+declare global {
+  interface Window {
+    PochaccoAndroid?: {
+      closeOverlay?: () => void;
+      notifyReminder?: (title: string, body: string) => void;
+      openSettingsActivity?: () => void;
+      isNotificationGranted?: () => boolean;
+      openNotificationSettings?: () => void;
+      startVoiceInput?: () => void;
+      stopVoiceInput?: () => void;
+    };
+    __onPochaccoVoiceResult?: (text: string, isFinal: boolean) => void;
+    __onPochaccoVoiceState?: (listening: boolean, errorMsg?: string) => void;
+  }
+}
+
 export function getNotificationPermission(): NotifyPermission {
+  if (typeof window !== 'undefined' && window.PochaccoAndroid?.isNotificationGranted) {
+    try {
+      return window.PochaccoAndroid.isNotificationGranted() ? 'granted' : 'default';
+    } catch {
+      // fall through
+    }
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -21,6 +44,14 @@ export function getNotificationPermission(): NotifyPermission {
 }
 
 export async function requestNotificationPermission(): Promise<NotifyPermission> {
+  if (typeof window !== 'undefined' && window.PochaccoAndroid?.openNotificationSettings) {
+    try {
+      window.PochaccoAndroid.openNotificationSettings();
+      return window.PochaccoAndroid.isNotificationGranted?.() ? 'granted' : 'default';
+    } catch {
+      // fall through
+    }
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -53,16 +84,6 @@ export function playCuteChime() {
     });
   } catch {
     // Ignore audio context autoplay restrictions
-  }
-}
-
-declare global {
-  interface Window {
-    PochaccoAndroid?: {
-      closeOverlay?: () => void;
-      notifyReminder?: (title: string, body: string) => void;
-      openSettingsActivity?: () => void;
-    };
   }
 }
 

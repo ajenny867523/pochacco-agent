@@ -24,6 +24,7 @@ export interface SoulConfig {
   pinCode: string;
   geminiApiKey: string;
   geminiModel: string;
+  enableWebSearch: boolean;
   estimatedTokensUsed: number;
 }
 
@@ -68,5 +69,6 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   action?: PendingAction;
+  sources?: Array<{ title: string; url: string }>;
   tokensUsed?: number;
 }

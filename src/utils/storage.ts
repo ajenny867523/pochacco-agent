@@ -22,6 +22,7 @@ export const DEFAULT_SOUL: SoulConfig = {
   pinCode: '0520',
   geminiApiKey: '',
   geminiModel: 'gemini-3.5-flash-lite',
+  enableWebSearch: true,
   estimatedTokensUsed: 0,
 };
 

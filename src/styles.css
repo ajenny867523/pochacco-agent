@@ -853,6 +853,53 @@ select {
   border-bottom-right-radius: 6px;
 }
 
+.source-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.source-chip {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  color: var(--accent-deep);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.voice-status-bar {
+  margin: 0 12px 4px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Automatically hide/compact 3D hero when Samsung keyboard pops up so typing is 100% visible! */
+.agent-panel.is-keyboard-open .pochacco-hero-band,
+.agent-panel.is-keyboard-open .quick-chips {
+  display: none;
+}
+
+@media (max-height: 540px) {
+  .pochacco-hero-band,
+  .quick-chips {
+    display: none;
+  }
+}
+
 /* Sentinel Confirmation Card */
 .sentinel-card {
   margin-top: 4px;

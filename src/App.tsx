@@ -238,6 +238,7 @@ export function App() {
       text: reply.text,
       timestamp: Date.now(),
       action: reply.action,
+      sources: reply.sources,
       tokensUsed: reply.tokensUsed,
     };
 
