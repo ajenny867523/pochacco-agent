@@ -28,6 +28,8 @@ import {
 } from '../types';
 import { formatTimeLabel, targetLabel } from '../services/ai';
 import { PochaccoStage } from './PochaccoStage';
+import { CustomSelect } from './CustomSelect';
+import { DateTimePickerModal } from './DateTimePickerModal';
 
 interface AgentChatPanelProps {
   variant: 'bottom' | 'bubble';
@@ -63,14 +65,30 @@ const DEFAULT_CATEGORIES: MemoryCategoryDef[] = [
   { id: 'note', label: '📝 筆記' },
 ];
 
-function toDatetimeLocalValue(ts: number): string {
+const REMINDER_PRESET_OPTIONS = [
+  { value: 'rel_1', label: '⏱️ 1 分鐘後' },
+  { value: 'rel_5', label: '⏱️ 5 分鐘後' },
+  { value: 'rel_10', label: '⏱️ 10 分鐘後' },
+  { value: 'rel_15', label: '⏱️ 15 分鐘後' },
+  { value: 'rel_30', label: '⏱️ 30 分鐘後' },
+  { value: 'rel_60', label: '⏱️ 1 小時後' },
+  { value: 'rel_120', label: '⏱️ 2 小時後' },
+  { value: 'rel_180', label: '⏱️ 3 小時後' },
+  { value: 'tonight20', label: '🌙 今晚 20:00' },
+  { value: 'tonight22', label: '🌙 今晚 22:00' },
+  { value: 'tomorrow08', label: '☀️ 明天早上 08:00' },
+  { value: 'tomorrow12', label: '☀️ 明天中午 12:00' },
+  { value: 'tomorrow20', label: '🌙 明天晚上 20:00' },
+  { value: 'custom', label: '📅 手動指定日期時間...' },
+];
+
+function formatFullDateTime(ts: number): string {
   const d = new Date(ts);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = d.getMonth() + 1;
+  const dd = d.getDate();
   const hh = String(d.getHours()).padStart(2, '0');
   const min = String(d.getMinutes()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+  return `${d.getFullYear()}/${mm}/${dd} ${hh}:${min}`;
 }
 
 function computePresetTimestamp(preset: string): number {
@@ -141,12 +159,11 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [voiceHint, setVoiceHint] = useState<string | null>(null);
   const [isTypingFocused, setIsTypingFocused] = useState(false);
 
-  // Manual reminder form (supports both rich presets AND exact manual date/time!)
+  // Manual reminder form (supports both rich presets AND custom visual date/time picker!)
   const [remTitle, setRemTitle] = useState('');
   const [remPreset, setRemPreset] = useState('rel_10');
-  const [remDateTime, setRemDateTime] = useState(() =>
-    toDatetimeLocalValue(Date.now() + 10 * 60_000)
-  );
+  const [remTimestamp, setRemTimestamp] = useState<number>(() => Date.now() + 10 * 60_000);
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [remTarget, setRemTarget] = useState<ReminderTarget>('me');
 
   // Manual memory form + custom categories
@@ -281,29 +298,27 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 
   const handlePresetChange = (preset: string) => {
     setRemPreset(preset);
-    if (preset !== 'custom') {
-      setRemDateTime(toDatetimeLocalValue(computePresetTimestamp(preset)));
+    if (preset === 'custom') {
+      setShowDatePicker(true);
+    } else {
+      setRemTimestamp(computePresetTimestamp(preset));
     }
   };
 
-  const handleManualDateTimeChange = (val: string) => {
-    setRemDateTime(val);
+  const handleDatePickerConfirm = (nextTs: number) => {
+    setRemTimestamp(nextTs);
     setRemPreset('custom');
+    setShowDatePicker(false);
   };
 
   const handleAddReminderForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!remTitle.trim()) return;
-    let triggerAt: number;
-    if (remPreset === 'custom') {
-      const parsed = Date.parse(remDateTime);
-      triggerAt = !Number.isNaN(parsed) ? parsed : Date.now() + 10 * 60_000;
-    } else {
-      triggerAt = computePresetTimestamp(remPreset);
-    }
+    const triggerAt =
+      remPreset === 'custom' ? remTimestamp : computePresetTimestamp(remPreset);
     onAddManualReminder(remTitle.trim(), triggerAt, remTarget);
     setRemTitle('');
-    setRemDateTime(toDatetimeLocalValue(computePresetTimestamp(remPreset === 'custom' ? 'rel_10' : remPreset)));
+    setRemTimestamp(computePresetTimestamp(remPreset === 'custom' ? 'rel_10' : remPreset));
   };
 
   const handleAddMemoryForm = (e: React.FormEvent) => {
@@ -612,48 +627,45 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               placeholder="新增提醒內容（例：買鮮奶、吃維他命）"
             />
             <div className="mini-form-row">
-              <select
+              <CustomSelect
+                title="選擇快速提醒時間"
                 value={remPreset}
-                onChange={(e) => handlePresetChange(e.target.value)}
-              >
-                <option value="rel_1">⏱️ 1 分鐘後</option>
-                <option value="rel_5">⏱️ 5 分鐘後</option>
-                <option value="rel_10">⏱️ 10 分鐘後</option>
-                <option value="rel_15">⏱️ 15 分鐘後</option>
-                <option value="rel_30">⏱️ 30 分鐘後</option>
-                <option value="rel_60">⏱️ 1 小時後</option>
-                <option value="rel_120">⏱️ 2 小時後</option>
-                <option value="rel_180">⏱️ 3 小時後</option>
-                <option value="tonight20">🌙 今晚 20:00</option>
-                <option value="tonight22">🌙 今晚 22:00</option>
-                <option value="tomorrow08">☀️ 明天早上 08:00</option>
-                <option value="tomorrow12">☀️ 明天中午 12:00</option>
-                <option value="tomorrow20">🌙 明天晚上 20:00</option>
-                <option value="custom">📅 手動指定日期時間</option>
-              </select>
-              <select
+                options={REMINDER_PRESET_OPTIONS}
+                onChange={handlePresetChange}
+              />
+              <CustomSelect
+                title="選擇提醒對象"
                 value={remTarget}
-                onChange={(e) => setRemTarget(e.target.value as ReminderTarget)}
-              >
-                <option value="me">給 {soul.meName}</option>
-                <option value="partner">給 {soul.partnerName}</option>
-                <option value="both">給兩個人</option>
-              </select>
+                options={[
+                  { value: 'me', label: `給 ${soul.meName}` },
+                  { value: 'partner', label: `給 ${soul.partnerName}` },
+                  { value: 'both', label: '給兩個人' },
+                ]}
+                onChange={(v) => setRemTarget(v as ReminderTarget)}
+              />
             </div>
             <div className="mini-form-row datetime-row">
-              <label className="datetime-field">
-                <span>📅 指定日期幾點幾分</span>
-                <input
-                  type="datetime-local"
-                  value={remDateTime}
-                  onChange={(e) => handleManualDateTimeChange(e.target.value)}
-                />
-              </label>
+              <button
+                type="button"
+                className="datetime-trigger-btn"
+                onClick={() => setShowDatePicker(true)}
+              >
+                <span className="dt-trigger-caption">📅 點此手動調日期與幾點幾分</span>
+                <strong>{formatFullDateTime(remTimestamp)}</strong>
+              </button>
               <button type="submit" className="btn-primary-sm">
                 <Plus size={15} /> 加入
               </button>
             </div>
           </form>
+
+          {showDatePicker && (
+            <DateTimePickerModal
+              timestamp={remTimestamp}
+              onConfirm={handleDatePickerConfirm}
+              onClose={() => setShowDatePicker(false)}
+            />
+          )}
 
           <div className="sub-list">
             {activeReminders.length === 0 ? (
@@ -729,13 +741,12 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               placeholder="記下想吃的店、紀念日或兩人的秘密..."
             />
             <div className="mini-form-row">
-              <select value={memCat} onChange={(e) => setMemCat(e.target.value)}>
-                {allCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
+              <CustomSelect
+                title="選擇記憶庫分類"
+                value={memCat}
+                options={allCategories.map((c) => ({ value: c.id, label: c.label }))}
+                onChange={setMemCat}
+              />
               <button
                 type="button"
                 className="btn-secondary-sm"

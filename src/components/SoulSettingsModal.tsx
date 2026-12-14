@@ -18,6 +18,7 @@ import {
   getEnvGeminiKey,
   testGeminiConnection,
 } from '../services/ai';
+import { CustomSelect } from './CustomSelect';
 
 interface SoulSettingsModalProps {
   soul: SoulConfig;
@@ -227,29 +228,31 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
             </div>
 
             <div className="field-grid">
-              <label>
+              <div className="field-custom-wrap">
                 <span>說話語氣</span>
-                <select
+                <CustomSelect
+                  title="選擇說話語氣"
                   value={soul.tone}
-                  onChange={(e) => onUpdateSoul({ tone: e.target.value as PochaccoTone })}
-                >
-                  <option value="playful">🐶 活潑撒嬌狗狗風</option>
-                  <option value="gentle">💛 溫柔體貼陪伴風</option>
-                  <option value="concise">⚡ 俐落簡短秘書風</option>
-                </select>
-              </label>
-              <label>
+                  options={[
+                    { value: 'playful', label: '🐶 活潑撒嬌狗狗風' },
+                    { value: 'gentle', label: '💛 溫柔體貼陪伴風' },
+                    { value: 'concise', label: '⚡ 俐落簡短秘書風' },
+                  ]}
+                  onChange={(v) => onUpdateSoul({ tone: v as PochaccoTone })}
+                />
+              </div>
+              <div className="field-custom-wrap">
                 <span>待機預設姿勢</span>
-                <select
+                <CustomSelect
+                  title="選擇待機姿勢"
                   value={soul.defaultPose}
-                  onChange={(e) =>
-                    onUpdateSoul({ defaultPose: e.target.value as 'sit' | 'stand' })
-                  }
-                >
-                  <option value="sit">🐾 坐姿（帕恰狗.glb）</option>
-                  <option value="stand">🦴 站姿（帕恰狗_站立.glb）</option>
-                </select>
-              </label>
+                  options={[
+                    { value: 'sit', label: '🐾 坐姿（帕恰狗.glb）' },
+                    { value: 'stand', label: '🦴 站姿（帕恰狗_站立.glb）' },
+                  ]}
+                  onChange={(v) => onUpdateSoul({ defaultPose: v as 'sit' | 'stand' })}
+                />
+              </div>
             </div>
 
             <div className="theme-picker">
@@ -309,22 +312,20 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
               </div>
             )}
             <div className="field-grid">
-              <label>
-                <span>模型（可點下方切換進階模型）</span>
-                <select
+              <div className="field-custom-wrap">
+                <span>模型（點下方載入進階模型）</span>
+                <CustomSelect
+                  title="選擇 Gemini 模型"
                   value={soul.geminiModel}
-                  onChange={(e) => onUpdateSoul({ geminiModel: e.target.value })}
-                >
-                  {!availableModels.some((m) => m.id === soul.geminiModel) && (
-                    <option value={soul.geminiModel}>{soul.geminiModel}</option>
-                  )}
-                  {availableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.displayName}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={[
+                    ...(!availableModels.some((m) => m.id === soul.geminiModel)
+                      ? [{ value: soul.geminiModel, label: soul.geminiModel }]
+                      : []),
+                    ...availableModels.map((m) => ({ value: m.id, label: m.displayName })),
+                  ]}
+                  onChange={(v) => onUpdateSoul({ geminiModel: v })}
+                />
+              </div>
               <div className="token-box">
                 <span>累計預估 Token</span>
                 <strong>{soul.estimatedTokensUsed.toLocaleString()}</strong>

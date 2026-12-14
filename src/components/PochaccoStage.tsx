@@ -161,6 +161,19 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         (gltf) => {
           if (!mounted) return;
           const model = gltf.scene;
+          // Disable frustum culling on small reparented meshes (like Pochacco's black ears!) so they NEVER vanish!
+          model.traverse((child) => {
+            child.frustumCulled = false;
+          });
+
+          // Temporarily reset rootGroup transform to identity while rigging pivots
+          // so async GLB load never bakes a mid-animation rotation offset into ear/arm pivots!
+          const savedPos = rootGroup.position.clone();
+          const savedRot = rootGroup.rotation.clone();
+          rootGroup.position.set(0, 0, 0);
+          rootGroup.rotation.set(0, 0, 0);
+          rootGroup.updateMatrixWorld(true);
+
           model.updateMatrixWorld(true);
           const box = new THREE.Box3().setFromObject(model);
           model.scale.setScalar(BLENDER_SCALE);
@@ -235,6 +248,11 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
           const tailPos = worldPosOf('Pochacco_Tail', new THREE.Vector3(0, 0.25, -0.3));
           tailPos.z += 0.08;
           reparent(pose.tail, tailPos, ['Pochacco_Tail']);
+
+          // Restore rootGroup live animation transform cleanly after rigging!
+          rootGroup.position.copy(savedPos);
+          rootGroup.rotation.copy(savedRot);
+          rootGroup.updateMatrixWorld(true);
 
           pose.loaded = true;
           loadCount++;
@@ -327,8 +345,10 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         rootGroup.position.y = Math.sin(t * 2.2) * 0.025;
         rootGroup.rotation.y = pointerYaw + Math.sin(t * 0.85) * 0.1;
         rootGroup.rotation.z = Math.sin(t * 1.1) * 0.03;
-        activePose.leftEar.rotation.z = Math.sin(t * 1.8) * 0.06;
-        activePose.rightEar.rotation.z = -Math.sin(t * 1.8) * 0.06;
+        // Strictly outward-only cute ear perk (NEVER negative inward into head!)
+        const earIdle = Math.abs(Math.sin(t * 1.7)) * 0.08;
+        activePose.leftEar.rotation.z = earIdle;
+        activePose.rightEar.rotation.z = -earIdle;
         activePose.leftArm.rotation.z = Math.sin(t * 2.2) * 0.05;
         activePose.rightArm.rotation.z = -Math.sin(t * 2.2) * 0.05;
         activePose.leftArm.rotation.x = 0;
@@ -339,8 +359,9 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         rootGroup.position.y = Math.abs(Math.sin(t * 4.0)) * 0.07;
         rootGroup.rotation.y = pointerYaw + Math.sin(t * 2.1) * 0.22;
         rootGroup.rotation.z = Math.sin(t * 3.0) * 0.08;
-        activePose.leftEar.rotation.z = 0.14 + Math.sin(t * 7.5) * 0.1;
-        activePose.rightEar.rotation.z = -0.14 - Math.sin(t * 7.5) * 0.1;
+        const earThink = 0.08 + Math.abs(Math.sin(t * 6.0)) * 0.12;
+        activePose.leftEar.rotation.z = earThink;
+        activePose.rightEar.rotation.z = -earThink;
         activePose.leftArm.rotation.z = 0.2 + Math.sin(t * 4.5) * 0.12;
         activePose.rightArm.rotation.z = -0.2 - Math.sin(t * 4.5) * 0.12;
         activePose.tail.rotation.y = Math.sin(t * 9.0) * 0.32;
@@ -351,8 +372,9 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         rootGroup.position.y = Math.abs(Math.sin(t * 7.2)) * 0.16;
         rootGroup.rotation.y = pointerYaw + Math.sin(t * 3.5) * 0.16;
         rootGroup.rotation.z = Math.sin(t * 6.0) * 0.06;
-        activePose.leftEar.rotation.z = 0.2 + Math.sin(t * 10.0) * 0.16;
-        activePose.rightEar.rotation.z = -0.2 - Math.sin(t * 10.0) * 0.16;
+        const earHappy = 0.1 + Math.abs(Math.sin(t * 8.0)) * 0.16;
+        activePose.leftEar.rotation.z = earHappy;
+        activePose.rightEar.rotation.z = -earHappy;
         activePose.leftArm.rotation.z = 0.85 + Math.sin(t * 11.0) * 0.35;
         activePose.rightArm.rotation.z = -0.85 - Math.sin(t * 11.0) * 0.35;
         activePose.tail.rotation.y = Math.sin(t * 14.0) * 0.45;
@@ -364,8 +386,9 @@ export const PochaccoStage: React.FC<PochaccoStageProps> = ({
         rootGroup.position.y = Math.abs(Math.sin(t * 9.0)) * 0.2;
         rootGroup.rotation.y = pointerYaw + Math.sin(t * 4.5) * 0.22;
         rootGroup.rotation.z = Math.sin(t * 8.0) * 0.09;
-        activePose.leftEar.rotation.z = 0.28 + Math.sin(t * 12.0) * 0.18;
-        activePose.rightEar.rotation.z = -0.28 - Math.sin(t * 12.0) * 0.18;
+        const earRemind = 0.12 + Math.abs(Math.sin(t * 10.0)) * 0.18;
+        activePose.leftEar.rotation.z = earRemind;
+        activePose.rightEar.rotation.z = -earRemind;
         activePose.leftArm.rotation.z = 1.05 + Math.sin(t * 14.0) * 0.35;
         activePose.rightArm.rotation.z = -1.05 - Math.sin(t * 14.0) * 0.35;
         activePose.tail.rotation.y = Math.sin(t * 16.0) * 0.5;
