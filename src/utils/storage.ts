@@ -21,7 +21,7 @@ export const DEFAULT_SOUL: SoulConfig = {
   pinEnabled: false,
   pinCode: '0520',
   geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-3.5-flash-lite',
   estimatedTokensUsed: 0,
 };
 
@@ -64,7 +64,12 @@ function safeParse<T>(raw: string | null, fallback: T): T {
 
 export function loadSoul(): SoulConfig {
   const saved = safeParse<Partial<SoulConfig>>(localStorage.getItem(KEYS.soul), {});
-  return { ...DEFAULT_SOUL, ...saved };
+  const merged = { ...DEFAULT_SOUL, ...saved };
+  // Auto-migrate retired Gemini models to gemini-3.5-flash-lite
+  if (merged.geminiModel === 'gemini-2.5-flash' || merged.geminiModel === 'gemini-2.0-flash') {
+    merged.geminiModel = 'gemini-3.5-flash-lite';
+  }
+  return merged;
 }
 
 export function saveSoul(soul: SoulConfig) {

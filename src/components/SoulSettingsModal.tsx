@@ -224,13 +224,13 @@ export const SoulSettingsModal: React.FC<SoulSettingsModalProps> = ({
             )}
             <div className="field-grid">
               <label>
-                <span>模型（Flash 最省 Token）</span>
+                <span>模型（免費超省額度）</span>
                 <select
                   value={soul.geminiModel}
                   onChange={(e) => onUpdateSoul({ geminiModel: e.target.value })}
                 >
-                  <option value="gemini-2.5-flash">gemini-2.5-flash（推薦省額度）</option>
-                  <option value="gemini-2.0-flash">gemini-2.0-flash（輕量快速）</option>
+                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（官方最新推薦）</option>
+                  <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite（輕量備用）</option>
                 </select>
               </label>
               <div className="token-box">

@@ -340,7 +340,7 @@ export async function testGeminiConnection(
   cloudProxyReady: boolean
 ): Promise<{ ok: boolean; message: string }> {
   const localKey = getEffectiveLocalKey(soul);
-  const model = soul.geminiModel || 'gemini-2.5-flash';
+  const model = soul.geminiModel || 'gemini-3.5-flash-lite';
 
   try {
     if (localKey) {
@@ -422,7 +422,27 @@ export async function askPochacco(params: {
   }
 
   const localKey = getEffectiveLocalKey(soul);
-  const model = soul.geminiModel || 'gemini-2.5-flash';
+  const model = soul.geminiModel || 'gemini-3.5-flash-lite';
+
+  // Super Token-Saver Fast-Path: handle clear reminder/memory commands locally with 0 API tokens!
+  const { greet: fastGreet, end: fastEnd } = tonePrefix(soul, activePerson);
+  if (reminderDraft && localAction) {
+    const who = targetLabel(reminderDraft.target, soul);
+    return {
+      text: `${fastGreet}我幫你整理好提醒囉（本機秒處理，0 Token）！時間到手機跟三星手錶都會通知「${who}」～確認沒問題就點下方按鈕吧！${fastEnd}`,
+      action: localAction,
+      tokensUsed: 0,
+      usedRealApi: false,
+    };
+  }
+  if (memoryDraft && localAction) {
+    return {
+      text: `${fastGreet}要把「${memoryDraft.content}」收進你們兩人的共同記憶小本本嗎？（本機秒處理，0 Token）點一下確認我就幫你記住！${fastEnd}`,
+      action: localAction,
+      tokensUsed: 0,
+      usedRealApi: false,
+    };
+  }
 
   if (localKey || cloudProxyReady) {
     try {
