@@ -63,6 +63,8 @@ export interface CouplePing {
   fromName: string;
   to: ReminderTarget;
   text: string;
+  kind?: 'message' | 'ack';
+  ackForId?: string;
   createdAt: number;
 }
 

@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.Executors
 
 data class CoupleSyncResult(
     val ok: Boolean,
@@ -24,6 +25,7 @@ object CoupleFirebaseSyncer {
 
     private val ROOM_SANITIZE_REGEX = Regex("[.#$\\[\\]/\\s]+")
     private const val STALE_WINDOW_MS = 30 * 60_000L
+    private val ackExecutor = Executors.newSingleThreadExecutor()
 
     fun formatPersonLabel(person: String, cfg: CoupleSyncConfig): String {
         val emoji = if (person == "me") "👩" else "🧑"
@@ -41,7 +43,7 @@ object CoupleFirebaseSyncer {
         return formatPersonLabel(target, cfg)
     }
 
-    fun buildEndpoint(dbUrl: String, roomCode: String): String? {
+    fun buildEndpoint(dbUrl: String, roomCode: String, subPath: String = ""): String? {
         var base = dbUrl.trim().trimEnd('/')
         if (base.isEmpty()) return null
         if (!base.startsWith("http://", ignoreCase = true) &&
@@ -52,7 +54,88 @@ object CoupleFirebaseSyncer {
         val safeRoom = ROOM_SANITIZE_REGEX.replace(roomCode.trim(), "-").take(48)
         if (safeRoom.length < 3) return null
         val encodedRoom = URLEncoder.encode(safeRoom, "UTF-8").replace("+", "%20")
-        return "$base/rooms/$encodedRoom.json"
+        val suffix = if (subPath.isNotBlank()) "/$subPath" else ""
+        return "$base/rooms/$encodedRoom$suffix.json"
+    }
+
+    /**
+     * Sends a one-way read receipt ("ack") back to the original message sender ONLY when
+     * the recipient explicitly taps the "我知道了" button. Marked with kind="ack" so the
+     * sender's "我知道了" tap NEVER bounces another receipt back (zero infinite loop!).
+     */
+    fun sendAckPingAsync(
+        context: Context,
+        targetRole: String,
+        origPingId: String,
+        origText: String
+    ) {
+        val appCtx = context.applicationContext
+        ackExecutor.execute {
+            sendAckPingBlocking(appCtx, targetRole, origPingId, origText)
+        }
+    }
+
+    fun sendAckPingBlocking(
+        context: Context,
+        targetRole: String,
+        origPingId: String,
+        origText: String
+    ): Boolean {
+        val appCtx = context.applicationContext
+        val cfg = OverlayPrefs.getCoupleConfig(appCtx)
+        if (!cfg.enabled || cfg.dbUrl.isBlank() || cfg.roomCode.isBlank()) return false
+        if (targetRole.isBlank() || targetRole == cfg.myRole || origPingId.isBlank()) return false
+
+        val safeOrigKey = ROOM_SANITIZE_REGEX.replace(origPingId.trim(), "-").take(64)
+        val ackId = "ack-$safeOrigKey"
+        val encodedAckId = URLEncoder.encode(ackId, "UTF-8").replace("+", "%20")
+        val endpoint = buildEndpoint(cfg.dbUrl, cfg.roomCode, "pings/$encodedAckId") ?: return false
+
+        OverlayPrefs.markPingSeen(appCtx, ackId)
+
+        val myName = if (cfg.myRole == "me") {
+            if (cfg.meName.isNotBlank() && cfg.meName != "我") cfg.meName else "女朋友"
+        } else {
+            if (cfg.partnerName.isNotBlank() && cfg.partnerName != "我") cfg.partnerName else "男朋友"
+        }
+        val snippet = origText.trim().let {
+            if (it.length > 40) it.take(40) + "…" else it
+        }
+        val ackText = if (snippet.isNotEmpty()) {
+            "對方收到囉：「$snippet」"
+        } else {
+            "對方已經按下「我知道了」囉！"
+        }
+
+        val payload = JSONObject().apply {
+            put("id", ackId)
+            put("from", cfg.myRole)
+            put("fromName", myName)
+            put("to", targetRole)
+            put("text", ackText)
+            put("kind", "ack")
+            put("ackForId", origPingId)
+            put("createdAt", System.currentTimeMillis())
+        }.toString()
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                connectTimeout = 6000
+                readTimeout = 6000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            conn.outputStream.use { os ->
+                os.write(payload.toByteArray(Charsets.UTF_8))
+            }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     @Synchronized
@@ -165,6 +248,7 @@ object CoupleFirebaseSyncer {
                 val from = p.optString("from", "")
                 val to = p.optString("to", "")
                 val text = p.optString("text", "").trim()
+                val kind = p.optString("kind", "message").trim()
                 val createdAt = p.optLong("createdAt", 0L)
 
                 if (text.isEmpty() || from.isEmpty()) continue
@@ -175,8 +259,21 @@ object CoupleFirebaseSyncer {
 
                 OverlayPrefs.markPingSeen(appCtx, id)
                 val senderLabel = formatPersonLabel(from, cfg)
-                val notifTitle = "$senderLabel 託${cfg.agentName}對你說"
-                PochaccoAlertHelper.fireAlert(appCtx, notifTitle, text)
+                if (kind == "ack") {
+                    // Receipt alert: do NOT pass ackTargetRole so tapping "我知道了" never loops!
+                    val notifTitle = "$senderLabel 已收到你的訊息"
+                    PochaccoAlertHelper.fireAlert(appCtx, notifTitle, text)
+                } else {
+                    val notifTitle = "$senderLabel 託${cfg.agentName}對你說"
+                    PochaccoAlertHelper.fireAlert(
+                        context = appCtx,
+                        title = notifTitle,
+                        body = text,
+                        ackTargetRole = from,
+                        ackOrigId = id,
+                        ackOrigText = text
+                    )
+                }
                 firedCount++
             }
         }

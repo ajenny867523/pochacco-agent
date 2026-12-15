@@ -20,9 +20,16 @@ class ReminderAlertActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_TITLE = "reminder_title"
         const val EXTRA_BODY = "reminder_body"
+        const val EXTRA_ACK_TARGET_ROLE = "ack_target_role"
+        const val EXTRA_ACK_ORIG_ID = "ack_orig_id"
+        const val EXTRA_ACK_ORIG_TEXT = "ack_orig_text"
     }
 
     private var bounceAnim: ObjectAnimator? = null
+    private var ackTargetRole: String? = null
+    private var ackOrigId: String? = null
+    private var ackOrigText: String? = null
+    private var ackSent: Boolean = false
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,6 +48,7 @@ class ReminderAlertActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_reminder_alert)
 
+        // Tapping outside dismisses WITHOUT sending an acknowledgment (only "我知道了" confirms!)
         findViewById<View>(R.id.reminderPopupBackdrop).setOnClickListener {
             finish()
         }
@@ -54,6 +62,17 @@ class ReminderAlertActivity : AppCompatActivity() {
 
         val btnOk = findViewById<Button>(R.id.btnReminderOk)
         btnOk.setOnClickListener {
+            val target = ackTargetRole
+            val origId = ackOrigId
+            if (!ackSent && !target.isNullOrBlank() && !origId.isNullOrBlank()) {
+                ackSent = true
+                CoupleFirebaseSyncer.sendAckPingAsync(
+                    context = applicationContext,
+                    targetRole = target,
+                    origPingId = origId,
+                    origText = ackOrigText ?: ""
+                )
+            }
             finish()
         }
 
@@ -81,6 +100,14 @@ class ReminderAlertActivity : AppCompatActivity() {
     private fun applyIntentContent(data: Intent?) {
         val title = data?.getStringExtra(EXTRA_TITLE) ?: "帕恰恰提醒你"
         val body = data?.getStringExtra(EXTRA_BODY) ?: "時間到囉！"
+
+        val newAckId = data?.getStringExtra(EXTRA_ACK_ORIG_ID)
+        if (newAckId != ackOrigId) {
+            ackSent = false
+        }
+        ackTargetRole = data?.getStringExtra(EXTRA_ACK_TARGET_ROLE)
+        ackOrigId = newAckId
+        ackOrigText = data?.getStringExtra(EXTRA_ACK_ORIG_TEXT)
 
         val palette = OverlayPrefs.getPalette(this)
         val txtTitle = findViewById<TextView>(R.id.txtReminderTitle)

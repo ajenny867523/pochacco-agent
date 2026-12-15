@@ -261,7 +261,10 @@ export function App() {
           for (const ping of incoming) {
             markPingSeen(ping.id);
             const senderDisplay = personLabelForViewer(ping.from, me, curSoul);
-            const title = `${senderDisplay} 託${curSoul.agentName}對你說`;
+            const isAck = ping.kind === 'ack';
+            const title = isAck
+              ? `${senderDisplay} 已收到你的訊息`
+              : `${senderDisplay} 託${curSoul.agentName}對你說`;
             // When native Android background sync is active, native service already fires popup/watch alert (no duplicates!)
             const nativeHandlesAlert = Boolean(window.PochaccoAndroid?.isNativeSyncActive?.());
             if (!nativeHandlesAlert) {
@@ -271,13 +274,15 @@ export function App() {
                 window.setTimeout(() => setAlertBanner(null), 3000);
               }
             }
-            setTemporaryMood('reminding', 5500);
+            setTemporaryMood(isAck ? 'happy' : 'reminding', isAck ? 3500 : 5500);
             setMessages((prev) => [
               ...prev,
               {
                 id: `ping-msg-${ping.id}`,
                 role: 'assistant',
-                text: `${senderDisplay} 剛剛託我傳話給你：「${ping.text}」`,
+                text: isAck
+                  ? `${senderDisplay} 已按下「我知道了」！（${ping.text}）`
+                  : `${senderDisplay} 剛剛託我傳話給你：「${ping.text}」`,
                 timestamp: ping.createdAt,
               },
             ]);
@@ -438,6 +443,7 @@ export function App() {
       fromName: senderName,
       to,
       text,
+      kind: 'message',
       createdAt: Date.now(),
     };
     markPingSeen(ping.id);

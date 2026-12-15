@@ -37,7 +37,14 @@ object PochaccoAlertHelper {
     }
 
     @Suppress("DEPRECATION")
-    fun fireAlert(context: Context, title: String, body: String) {
+    fun fireAlert(
+        context: Context,
+        title: String,
+        body: String,
+        ackTargetRole: String? = null,
+        ackOrigId: String? = null,
+        ackOrigText: String? = null
+    ) {
         val appCtx = context.applicationContext
         ensureReminderChannel(appCtx)
 
@@ -49,6 +56,11 @@ object PochaccoAlertHelper {
         val alertIntent = Intent(appCtx, ReminderAlertActivity::class.java).apply {
             putExtra(ReminderAlertActivity.EXTRA_TITLE, title)
             putExtra(ReminderAlertActivity.EXTRA_BODY, body)
+            if (!ackTargetRole.isNullOrBlank() && !ackOrigId.isNullOrBlank()) {
+                putExtra(ReminderAlertActivity.EXTRA_ACK_TARGET_ROLE, ackTargetRole)
+                putExtra(ReminderAlertActivity.EXTRA_ACK_ORIG_ID, ackOrigId)
+                putExtra(ReminderAlertActivity.EXTRA_ACK_ORIG_TEXT, ackOrigText ?: body)
+            }
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
