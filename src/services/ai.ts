@@ -158,6 +158,27 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Fuzzy ASR / homophone patterns for the couple's nicknames:
+// Girlfriend ('me'): 噗噗蓁 (and common voice misrecognitions like 噗噗真/噗噗珍/撲撲蓁/噗蓁/噗噗)
+// Boyfriend ('partner'): 趴趴誠 (and common voice misrecognitions like 趴趴成/啪啪成/趴趴熊/趴趴城/怕怕成/趴誠)
+const ME_NICK_PATTERN =
+  '(?:[噗撲鋪普浦僕]{2}[蓁真珍貞甄臻針正蒸爭禎楨鄭]?|[噗撲鋪][蓁真珍貞甄臻針])';
+const PARTNER_NICK_PATTERN =
+  '(?:[趴啪]{2}[誠成城程陳晨承澄稱撐熊生辰臣]?|[怕爬帕巴芭]{2}[誠成城程陳晨承澄稱撐熊辰臣]|[趴啪][誠成城程陳晨承澄熊])';
+
+const ME_NICK_REGEX = new RegExp(ME_NICK_PATTERN);
+const PARTNER_NICK_REGEX = new RegExp(PARTNER_NICK_PATTERN);
+
+function matchesMeNickname(text: string, soul: SoulConfig): boolean {
+  if (soul.meName && soul.meName !== '我' && text.includes(soul.meName)) return true;
+  return ME_NICK_REGEX.test(text);
+}
+
+function matchesPartnerNickname(text: string, soul: SoulConfig): boolean {
+  if (soul.partnerName && soul.partnerName !== '我' && text.includes(soul.partnerName)) return true;
+  return PARTNER_NICK_REGEX.test(text);
+}
+
 /**
  * Converts common spoken Chinese numerals (from Google/Samsung voice input) to Arabic digits
  * on a working copy used for time parsing, e.g. "下午三點半" -> "下午3點半", "十分鐘後" -> "10分鐘後".
@@ -223,12 +244,14 @@ function detectTarget(input: string, activePerson: PersonId, soul: SoulConfig): 
   const hasPronounTarget = /(?:提醒|叫|給|幫)\s*(?:他|她)/.test(input);
 
   if (activePerson === 'me') {
+    if (matchesPartnerNickname(input, soul)) return 'partner';
     for (const h of partnerHints) {
       if (h !== soul.meName && input.includes(h)) return 'partner';
     }
     if (hasPronounTarget) return 'partner';
     return 'me';
   } else {
+    if (matchesMeNickname(input, soul)) return 'me';
     for (const h of meHints) {
       if (h !== soul.partnerName && input.includes(h)) return 'me';
     }
@@ -425,6 +448,8 @@ export function parseChineseReminder(
     '老公',
     '老婆',
     ...customNames,
+    ME_NICK_PATTERN,
+    PARTNER_NICK_PATTERN,
     '我',
     '他',
     '她',
@@ -460,10 +485,8 @@ export function parseCouplePing(
 
   const resolveTarget = (rawTarget: string): ReminderTarget => {
     if (/兩個人|我們/.test(rawTarget)) return 'both';
-    if (/女朋友|女友|老婆|女生/.test(rawTarget)) return 'me';
-    if (/男朋友|男友|老公|男生/.test(rawTarget)) return 'partner';
-    if (soul.meName && soul.meName !== '我' && rawTarget.includes(soul.meName)) return 'me';
-    if (soul.partnerName && soul.partnerName !== '我' && rawTarget.includes(soul.partnerName)) {
+    if (/女朋友|女友|老婆|女生/.test(rawTarget) || matchesMeNickname(rawTarget, soul)) return 'me';
+    if (/男朋友|男友|老公|男生/.test(rawTarget) || matchesPartnerNickname(rawTarget, soul)) {
       return 'partner';
     }
     return defaultOther;
@@ -474,6 +497,8 @@ export function parseCouplePing(
     .map(escapeRegExp);
   const targetGroup = [
     ...customTargets,
+    ME_NICK_PATTERN,
+    PARTNER_NICK_PATTERN,
     '女朋友',
     '女友',
     '老婆',
@@ -482,6 +507,7 @@ export function parseCouplePing(
     '老公',
     '女生',
     '男生',
+    '另一半',
     '對方',
     '寶貝',
     '兩個人',
@@ -490,36 +516,62 @@ export function parseCouplePing(
     '她',
   ].join('|');
 
-  // Pattern B FIRST: 跟/傳給/傳訊息給/告訴/密 (對象) (說/講/：/空白) (內容)
-  // Checked before Pattern A so "傳訊息給男朋友說晚安" never accidentally captures "訊息" as content!
+  const cleanPingBody = (raw: string): string =>
+    raw
+      .trim()
+      .replace(/^[「『"'\s：:]+|[」』"'\s]+$/g, '')
+      .replace(/^(?:說|講|問說|說道)[：:\s]*/, '')
+      .replace(/^[「『"'\s：:]+|[」』"'\s]+$/g, '')
+      .trim();
+
+  // Pattern B1: Conversational tell / ask / notify / pass-message verbs with target BEFORE content
+  // e.g. "問趴趴誠說你要吃什麼", "幫我問一下啪啪成晚上吃什麼", "幫我跟趴趴熊說我快到了",
+  //      "跟趴趴成說不知道4點50嗎", "傳訊息給男朋友說晚安", "通知噗噗蓁我到了", "留話給趴趴誠說..."
   const p2 = input.match(
     new RegExp(
-      `(?:跟|對|向|告訴|轉告|密|傳個訊息給|傳訊息給|傳訊給|傳送給|傳給|發訊息給|發給|送給)\\s*(?:我(?:的)?)?(${targetGroup})(?:\\s*(?:說|講|[：:])|\\s+)[「『"'\\s]*(.+?)[」』"'\\s]*$`
+      `(?:跟|對|向|告訴|轉告|轉達給|轉達|通知|密|敲一下|敲|留話給|帶話給|傳話給|傳個訊息給|傳訊息給|傳訊給|傳送給|傳給|發訊息給|發給|送給|問一下|請問|去問|問)\\s*(?:我(?:的)?)?(${targetGroup})(?:\\s*(?:說|講|問|[：:])|\\s+)[「『"'\\s]*(.+?)[」』"'\\s]*$`
     )
   );
-  if (p2 && p2[2].trim()) {
-    return { to: resolveTarget(p2[1]), text: p2[2].trim() };
+  if (p2) {
+    const body = cleanPingBody(p2[2]);
+    if (body) return { to: resolveTarget(p2[1]), text: body };
   }
 
-  // Also support no-space "傳給男朋友愛你" when target is a known keyword/nickname
+  // Pattern B2: No-space natural speech right after a recognized target/nickname
+  // e.g. "幫我傳給噗噗蓁我買好飲料了", "幫我問趴趴誠晚上要吃什麼", "告訴趴趴成我到家了"
   const p2Tight = input.match(
     new RegExp(
-      `(?:傳個訊息給|傳訊息給|傳訊給|傳送給|傳給|發訊息給|發給|告訴|轉告)\\s*(?:我(?:的)?)?(${targetGroup})[「『"'\\s]*(.+?)[」』"'\\s]*$`
+      `(?:跟|對|向|告訴|轉告|轉達給|轉達|通知|密|敲一下|敲|留話給|帶話給|傳話給|傳個訊息給|傳訊息給|傳訊給|傳送給|傳給|發訊息給|發給|問一下|去問|問)\\s*(?:我(?:的)?)?(${targetGroup})[「『"'\\s]*(.+?)[」』"'\\s]*$`
     )
   );
-  if (p2Tight && p2Tight[2].trim() && !/^(?:說|講)$/.test(p2Tight[2].trim())) {
-    const body = p2Tight[2].trim().replace(/^(?:說|講)[：:\s]*/, '').trim();
-    if (body) return { to: resolveTarget(p2Tight[1]), text: body };
+  if (p2Tight) {
+    const body = cleanPingBody(p2Tight[2]);
+    if (body && !/^(?:說|講|問)$/.test(body)) {
+      return { to: resolveTarget(p2Tight[1]), text: body };
+    }
   }
 
-  // Pattern A: 傳(送/訊息)「XXX」給(我女朋友|我男朋友|噗噗蓁|他|她|...)
+  // Pattern B3: Casual "幫我叫/去叫 + 對象 + 內容" (only when no reminder time words exist)
+  if (!/(?:秒後|分鐘後|小時後|天後|明天|後天|大後天|今晚|明早|明晚|\d\s*[:：點時])/.test(input)) {
+    const pCall = input.match(
+      new RegExp(`(?:幫我叫|去叫|叫一下|叫)\\s*(?:我(?:的)?)?(${targetGroup})\\s*(.+?)$`)
+    );
+    if (pCall) {
+      const body = cleanPingBody(pCall[2]);
+      if (body && body.length >= 2) {
+        return { to: resolveTarget(pCall[1]), text: body };
+      }
+    }
+  }
+
+  // Pattern A: 傳(送/訊息)「XXX」給(我女朋友|我男朋友|噗噗蓁|趴趴誠|他|她|...)
   const p1 = input.match(
     new RegExp(
-      `(?:傳送|傳訊息|傳訊|傳|發送|發|送)(?:個|一句)?[「『"'\\s]*(.+?)[」』"'\\s]*給\\s*(?:我(?:的)?)?(${targetGroup}|[^\\s，,。！!]+)`
+      `(?:傳送|傳訊息|傳訊|傳話|傳|發送|發|送)(?:個|一句)?[「『"'\\s]*(.+?)[」』"'\\s]*給\\s*(?:我(?:的)?)?(${targetGroup}|[^\\s，,。！!]+)`
     )
   );
   if (p1) {
-    const body = p1[1].trim();
+    const body = cleanPingBody(p1[1]);
     if (body && !/^(?:訊息|個訊息|一句話|話|通知)$/.test(body)) {
       return { to: resolveTarget(p1[2]), text: body };
     }
@@ -918,7 +970,7 @@ export async function askPochacco(params: {
   if (reminderDraft && localAction) {
     const who = targetLabelForViewer(reminderDraft.target, activePerson, soul);
     return {
-      text: `${fastGreet}我幫你整理好提醒囉（本機秒處理，0 Token）！時間到手機正中間跟三星手錶都會通知「${who}」～確認沒問題就點下方按鈕吧！${fastEnd}`,
+      text: `${fastGreet}我幫你整理好提醒囉！時間到手機正中間跟三星手錶都會通知「${who}」～確認沒問題就點下方按鈕吧！${fastEnd}`,
       action: localAction,
       tokensUsed: 0,
       usedRealApi: false,
@@ -926,7 +978,7 @@ export async function askPochacco(params: {
   }
   if (memoryDraft && localAction) {
     return {
-      text: `${fastGreet}要把「${memoryDraft.content}」收進你們兩人的共同記憶小本本嗎？（本機秒處理，0 Token）點一下確認我就幫你記住！${fastEnd}`,
+      text: `${fastGreet}要把「${memoryDraft.content}」收進你們兩人的共同記憶小本本嗎？點一下確認我就幫你記住！${fastEnd}`,
       action: localAction,
       tokensUsed: 0,
       usedRealApi: false,
