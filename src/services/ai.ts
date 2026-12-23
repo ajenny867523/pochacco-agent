@@ -154,20 +154,85 @@ export function targetLabel(target: ReminderTarget, soul: SoulConfig): string {
   return target === 'me' ? girl : boy;
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Converts common spoken Chinese numerals (from Google/Samsung voice input) to Arabic digits
+ * on a working copy used for time parsing, e.g. "下午三點半" -> "下午3點半", "十分鐘後" -> "10分鐘後".
+ */
+function normalizeChineseTimeDigits(raw: string): string {
+  const mapDigit: Record<string, number> = {
+    零: 0,
+    〇: 0,
+    一: 1,
+    二: 2,
+    兩: 2,
+    两: 2,
+    三: 3,
+    四: 4,
+    五: 5,
+    六: 6,
+    七: 7,
+    八: 8,
+    九: 9,
+  };
+  const zhToNum = (token: string): string => {
+    if (token === '十') return '10';
+    if (token.includes('十')) {
+      const [tensStr, onesStr] = token.split('十');
+      const tens = tensStr ? mapDigit[tensStr] ?? 1 : 1;
+      const ones = onesStr ? mapDigit[onesStr] ?? 0 : 0;
+      return String(tens * 10 + ones);
+    }
+    if (token.length === 1 && token in mapDigit) return String(mapDigit[token]);
+    return token;
+  };
+
+  let out = raw;
+  // Normalize "X點/時/分/秒/小時/天/月/日/號" with Chinese numerals
+  out = out.replace(
+    /([一二兩两三四五六七八九]?十[一二三四五六七八九]?|[一二兩两三四五六七八九])(?=\s*(?:個?小時|分鐘?|秒鐘?|點|時|天後|天后|月|日|號))/g,
+    (m) => zhToNum(m)
+  );
+  // Normalize minutes right after 點/時, e.g. "3點十五" -> "3點15", "3點零五" -> "3點05"
+  out = out.replace(
+    /([點時]\s*)([零〇])([一二三四五六七八九])/g,
+    (_, p, _z, d) => `${p}0${mapDigit[d]}`
+  );
+  out = out.replace(
+    /([點時]\s*)([一二三四五]?十[一二三四五六七八九]?)(?!\s*[點時月])/g,
+    (_, p, num) => `${p}${zhToNum(num)}`
+  );
+  // Normalize "一刻" -> "15分", "三刻" -> "45分"
+  out = out.replace(/([點時])\s*一刻/g, '$115分').replace(/([點時])\s*三刻/g, '$145分');
+  return out;
+}
+
 function detectTarget(input: string, activePerson: PersonId, soul: SoulConfig): ReminderTarget {
   if (/我們|兩人|兩個|一起|大家/.test(input)) return 'both';
-  const partnerHints = [soul.partnerName, '男朋友', '男友', '老公', '另一半', '他', '她'].filter(Boolean);
-  const meHints = [soul.meName, '女朋友', '女友', '老婆'].filter(Boolean);
+  const partnerHints = [soul.partnerName, '男朋友', '男友', '老公', '另一半'].filter(
+    (x): x is string => Boolean(x && x !== '我')
+  );
+  const meHints = [soul.meName, '女朋友', '女友', '老婆'].filter(
+    (x): x is string => Boolean(x && x !== '我')
+  );
+
+  // Only treat generic 他/她 as target if preceded by 提醒/叫/給/幫
+  const hasPronounTarget = /(?:提醒|叫|給|幫)\s*(?:他|她)/.test(input);
 
   if (activePerson === 'me') {
     for (const h of partnerHints) {
       if (h !== soul.meName && input.includes(h)) return 'partner';
     }
+    if (hasPronounTarget) return 'partner';
     return 'me';
   } else {
     for (const h of meHints) {
       if (h !== soul.partnerName && input.includes(h)) return 'me';
     }
+    if (hasPronounTarget) return 'me';
     return 'partner';
   }
 }
@@ -177,21 +242,25 @@ export function parseChineseReminder(
   activePerson: PersonId,
   soul: SoulConfig
 ): PendingAction['reminderDraft'] | null {
-  const hasReminderIntent = /提醒|叫我|叫他|叫她|鬧鐘|別忘|記得/.test(input);
+  const hasReminderIntent =
+    /提醒|設定提醒|設提醒|設個提醒|設一個提醒|加個提醒|新增提醒|叫我|叫他|叫她|叫醒|鬧鐘|別忘|不要忘|記得/.test(
+      input
+    );
   if (!hasReminderIntent) return null;
 
   const now = Date.now();
+  const normalized = normalizeChineseTimeDigits(input);
   let triggerAt: number | null = null;
-  let cleaned = input;
+  let cleaned = normalized;
 
-  const secMatch = input.match(/(\d+)\s*秒(?:鐘)?(?:後|后)/);
+  const secMatch = normalized.match(/(\d+)\s*秒(?:鐘)?(?:後|后)/);
   if (secMatch) {
     triggerAt = now + Math.max(5, Number(secMatch[1])) * 1000;
     cleaned = cleaned.replace(secMatch[0], '');
   }
 
   if (!triggerAt) {
-    const minMatch = input.match(/(\d+)\s*分(?:鐘)?(?:後|后)/);
+    const minMatch = normalized.match(/(\d+)\s*分(?:鐘)?(?:後|后)/);
     if (minMatch) {
       triggerAt = now + Math.max(1, Number(minMatch[1])) * 60_000;
       cleaned = cleaned.replace(minMatch[0], '');
@@ -199,11 +268,11 @@ export function parseChineseReminder(
   }
 
   if (!triggerAt) {
-    if (/半小時(?:後|后)/.test(input)) {
+    if (/半(?:個)?小時(?:後|后)/.test(normalized)) {
       triggerAt = now + 30 * 60_000;
-      cleaned = cleaned.replace(/半小時(?:後|后)/, '');
+      cleaned = cleaned.replace(/半(?:個)?小時(?:後|后)/, '');
     } else {
-      const hrMatch = input.match(/(\d+)\s*(?:個)?小時(?:後|后)/);
+      const hrMatch = normalized.match(/(\d+)\s*(?:個)?小時(?:後|后)/);
       if (hrMatch) {
         triggerAt = now + Math.max(1, Number(hrMatch[1])) * 3600_000;
         cleaned = cleaned.replace(hrMatch[0], '');
@@ -212,17 +281,83 @@ export function parseChineseReminder(
   }
 
   if (!triggerAt) {
-    const dayOffset = /後天/.test(input)
-      ? 2
-      : /明天|明早|明晚/.test(input)
-      ? 1
-      : 0;
+    const dayLaterMatch = normalized.match(/(\d+)\s*天(?:後|后)/);
+    let explicitDate: { year: number; month: number; day: number } | null = null;
+    let dayOffset: number | null = null;
 
-    const clockMatch = input.match(
-      /(?:今天|明天|後天|今晚|明早|明晚)?\s*(早上|上午|清晨|中午|下午|傍晚|晚上|凌晨)?\s*(\d{1,2})\s*(?:[:：點時])\s*(\d{1,2}|半)?\s*分?/
+    // 1. Check explicit calendar date: "2026/12/31", "12/31", "12月31日", "12月31號"
+    const calMatch = normalized.match(
+      /(?:(\d{4})\s*[/\-年]\s*)?(\d{1,2})\s*(?:月|[/\-])\s*(\d{1,2})\s*(?:日|號)?/
+    );
+    if (calMatch) {
+      const m = Number(calMatch[2]);
+      const dayNum = Number(calMatch[3]);
+      if (m >= 1 && m <= 12 && dayNum >= 1 && dayNum <= 31) {
+        const cur = new Date(now);
+        let y = calMatch[1] ? Number(calMatch[1]) : cur.getFullYear();
+        const candidate = new Date(y, m - 1, dayNum, 23, 59, 59);
+        if (!calMatch[1] && candidate.getTime() < now) {
+          y += 1;
+        }
+        explicitDate = { year: y, month: m - 1, day: dayNum };
+        cleaned = cleaned.replace(calMatch[0], '');
+      }
+    }
+
+    // 2. Check weekday: "(下|這|本)?(週|星期|禮拜)[一二三四五六日天]"
+    if (!explicitDate) {
+      const wkMatch = normalized.match(/(下|這|本)?(?:週|星期|禮拜)([一二三四五六日天])/);
+      if (wkMatch) {
+        const wkMap: Record<string, number> = {
+          日: 0,
+          天: 0,
+          一: 1,
+          二: 2,
+          三: 3,
+          四: 4,
+          五: 5,
+          六: 6,
+        };
+        const targetDow = wkMap[wkMatch[2]];
+        const curDow = new Date(now).getDay();
+        let diff = (targetDow - curDow + 7) % 7;
+        if (wkMatch[1] === '下') {
+          diff += diff === 0 ? 7 : 7 - (curDow === 0 ? 0 : 0);
+          // Next week's target day: days until next Monday + offset
+          const daysUntilNextMon = ((8 - curDow) % 7) || 7;
+          const monBased = targetDow === 0 ? 6 : targetDow - 1;
+          diff = daysUntilNextMon + monBased;
+        } else if (diff === 0 && !wkMatch[1]) {
+          diff = 0;
+        }
+        dayOffset = diff;
+        cleaned = cleaned.replace(wkMatch[0], '');
+      }
+    }
+
+    // 3. Check relative day words: 大後天 / 後天 / 明天 / N天後
+    if (!explicitDate && dayOffset === null) {
+      if (dayLaterMatch) {
+        dayOffset = Math.max(1, Number(dayLaterMatch[1]));
+        cleaned = cleaned.replace(dayLaterMatch[0], '');
+      } else if (/大後天/.test(normalized)) {
+        dayOffset = 3;
+      } else if (/後天/.test(normalized)) {
+        dayOffset = 2;
+      } else if (/明天|明早|明晚/.test(normalized)) {
+        dayOffset = 1;
+      } else {
+        dayOffset = 0;
+      }
+    }
+
+    const clockMatch = cleaned.match(
+      /(?:今天|大後天|後天|明天|今晚|明早|明晚)?\s*(早上|上午|清晨|中午|下午|傍晚|晚上|半夜|凌晨)?\s*(\d{1,2})\s*(?:[:：點時])\s*(\d{1,2}|半)?\s*分?/
     );
     if (clockMatch) {
-      const period = clockMatch[1] || (input.includes('今晚') || input.includes('明晚') ? '晚上' : '');
+      const period =
+        clockMatch[1] ||
+        (normalized.includes('今晚') || normalized.includes('明晚') ? '晚上' : '');
       let hour = Number(clockMatch[2]);
       const rawMin = clockMatch[3];
       const minute = rawMin === '半' ? 30 : rawMin ? Number(rawMin) : 0;
@@ -231,18 +366,42 @@ export function parseChineseReminder(
         hour += 12;
       } else if (period === '中午' && hour < 11) {
         hour += 12;
-      } else if (period === '凌晨' && hour === 12) {
+      } else if ((period === '凌晨' || period === '半夜') && hour === 12) {
         hour = 0;
+      } else if (period === '晚上' && hour === 12) {
+        hour = 0;
+        if (dayOffset !== null) dayOffset += 1;
       }
 
-      const d = new Date();
-      d.setDate(d.getDate() + dayOffset);
-      d.setHours(hour, minute, 0, 0);
-      if (dayOffset === 0 && d.getTime() <= now + 5000) {
-        d.setDate(d.getDate() + 1);
+      const d = explicitDate
+        ? new Date(explicitDate.year, explicitDate.month, explicitDate.day, hour, minute, 0, 0)
+        : new Date(now);
+      if (!explicitDate) {
+        d.setDate(d.getDate() + (dayOffset ?? 0));
+        d.setHours(hour, minute, 0, 0);
+        if ((dayOffset ?? 0) === 0 && d.getTime() <= now + 5000) {
+          d.setDate(d.getDate() + 1);
+        }
       }
       triggerAt = d.getTime();
       cleaned = cleaned.replace(clockMatch[0], '');
+    } else if (explicitDate || (dayOffset !== null && dayOffset > 0)) {
+      // Date specified without clock -> default to 09:00 (or 20:00 if 晚上/今晚/明晚 mentioned)
+      const defaultHour = /晚上|今晚|明晚/.test(normalized)
+        ? 20
+        : /下午/.test(normalized)
+        ? 14
+        : /中午/.test(normalized)
+        ? 12
+        : 9;
+      const d = explicitDate
+        ? new Date(explicitDate.year, explicitDate.month, explicitDate.day, defaultHour, 0, 0, 0)
+        : new Date(now);
+      if (!explicitDate) {
+        d.setDate(d.getDate() + (dayOffset ?? 1));
+        d.setHours(defaultHour, 0, 0, 0);
+      }
+      triggerAt = d.getTime();
     }
   }
 
@@ -252,13 +411,38 @@ export function parseChineseReminder(
 
   const target = detectTarget(input, activePerson, soul);
 
+  const customNames = [soul.partnerName, soul.meName]
+    .filter((n): n is string => Boolean(n && n !== '我'))
+    .map(escapeRegExp);
+  const personToken = [
+    '我們',
+    '兩個人',
+    '兩人',
+    '男朋友',
+    '男友',
+    '女朋友',
+    '女友',
+    '老公',
+    '老婆',
+    ...customNames,
+    '我',
+    '他',
+    '她',
+  ].join('|');
+
   cleaned = cleaned
-    .replace(/^(請)?(幫我|幫我們|麻煩|可以|你可以)?/g, '')
-    .replace(/(今天|明天|後天|今晚|明早|明晚|早上|上午|下午|晚上)/g, '')
-    .replace(/(提醒|叫)(我|他|她|我們|男朋友|男友|女友|女朋友)?/g, '')
-    .replace(new RegExp(soul.partnerName, 'g'), '')
-    .replace(/^[，,、。\s要去]+|[，,、。\s]+$/g, '')
+    .replace(/^(?:請|麻煩|可以|你可以|幫我|幫我們)+/g, '')
+    .replace(/(?:幫我|幫我們)?(?:設定|設一個|設個|設|新增|加一個|加個|定一個|定個|訂一個|訂個)\s*(?:提醒|鬧鐘)?/g, '')
+    .replace(/^(?:定|訂)(?=\s*(?:提醒|鬧鐘))/g, '')
+    .replace(/(?:今天|大後天|後天|明天|今晚|明早|明晚|早上|上午|清晨|中午|下午|傍晚|晚上|半夜|凌晨)/g, '')
+    .replace(new RegExp(`(?:提醒|叫醒|叫|給)\\s*(?:${personToken})?`, 'g'), '')
+    .replace(/(?:鬧鐘|別忘記|別忘了|不要忘記|不要忘了|要記得|記得)/g, '')
+    .replace(/^(?:的|要|去|把|幫|給|[，,、。：:\s])+/g, '')
+    .replace(/(?:的提醒|提醒我|提醒|[，,、。：:\s])+$/g, '')
     .trim();
+  if (/鬧鐘/.test(input)) {
+    cleaned = cleaned.replace(/^(?:定|訂)\s*/, '').trim();
+  }
 
   const title = cleaned || '帕恰恰的溫馨提醒';
 
@@ -270,6 +454,8 @@ export function parseCouplePing(
   activePerson: PersonId,
   soul: SoulConfig
 ): PendingAction['pingDraft'] | null {
+  if (/提醒|鬧鐘/.test(input)) return null;
+
   const defaultOther: ReminderTarget = activePerson === 'me' ? 'partner' : 'me';
 
   const resolveTarget = (rawTarget: string): ReminderTarget => {
@@ -283,27 +469,69 @@ export function parseCouplePing(
     return defaultOther;
   };
 
-  // Pattern A: (anything)... 傳(送/訊息)「XXX」給(我女朋友|我男朋友|他|她|...)
-  const p1 = input.match(
-    /(?:傳送|傳訊息|傳訊|傳|發送|發|送)(?:個|一句)?[「『"'\s]*(.+?)[」』"'\s]*給\s*(?:我(?:的)?)?(女朋友|女友|老婆|男朋友|男友|老公|女生|男生|他|她|對方|寶貝|兩個人|我們|[^\s，,。！!]+)/
+  const customTargets = [soul.meName, soul.partnerName]
+    .filter((n): n is string => Boolean(n && n !== '我'))
+    .map(escapeRegExp);
+  const targetGroup = [
+    ...customTargets,
+    '女朋友',
+    '女友',
+    '老婆',
+    '男朋友',
+    '男友',
+    '老公',
+    '女生',
+    '男生',
+    '對方',
+    '寶貝',
+    '兩個人',
+    '我們',
+    '他',
+    '她',
+  ].join('|');
+
+  // Pattern B FIRST: 跟/傳給/傳訊息給/告訴/密 (對象) (說/講/：/空白) (內容)
+  // Checked before Pattern A so "傳訊息給男朋友說晚安" never accidentally captures "訊息" as content!
+  const p2 = input.match(
+    new RegExp(
+      `(?:跟|對|向|告訴|轉告|密|傳個訊息給|傳訊息給|傳訊給|傳送給|傳給|發訊息給|發給|送給)\\s*(?:我(?:的)?)?(${targetGroup})(?:\\s*(?:說|講|[：:])|\\s+)[「『"'\\s]*(.+?)[」』"'\\s]*$`
+    )
   );
-  if (p1 && p1[1].trim() && !/提醒|鬧鐘/.test(input)) {
-    return { to: resolveTarget(p1[2]), text: p1[1].trim() };
+  if (p2 && p2[2].trim()) {
+    return { to: resolveTarget(p2[1]), text: p2[2].trim() };
   }
 
-  // Pattern B: 跟(女朋友|男朋友|他|她)說「XXX」 / 傳訊給他：XXX / 密他：XXX
-  const p2 = input.match(
-    /(?:跟|對|向|傳訊給|傳訊息給|密|告訴)\s*(?:我(?:的)?)?(女朋友|女友|老婆|男朋友|男友|老公|女生|男生|他|她|對方|寶貝|[^\s，,：:]+)\s*(?:說|講|[：:])\s*[「『"'\s]*(.+?)[」』"'\s]*$/
+  // Also support no-space "傳給男朋友愛你" when target is a known keyword/nickname
+  const p2Tight = input.match(
+    new RegExp(
+      `(?:傳個訊息給|傳訊息給|傳訊給|傳送給|傳給|發訊息給|發給|告訴|轉告)\\s*(?:我(?:的)?)?(${targetGroup})[「『"'\\s]*(.+?)[」』"'\\s]*$`
+    )
   );
-  if (p2 && p2[2].trim() && !/提醒|鬧鐘/.test(input)) {
-    return { to: resolveTarget(p2[1]), text: p2[2].trim() };
+  if (p2Tight && p2Tight[2].trim() && !/^(?:說|講)$/.test(p2Tight[2].trim())) {
+    const body = p2Tight[2].trim().replace(/^(?:說|講)[：:\s]*/, '').trim();
+    if (body) return { to: resolveTarget(p2Tight[1]), text: body };
+  }
+
+  // Pattern A: 傳(送/訊息)「XXX」給(我女朋友|我男朋友|噗噗蓁|他|她|...)
+  const p1 = input.match(
+    new RegExp(
+      `(?:傳送|傳訊息|傳訊|傳|發送|發|送)(?:個|一句)?[「『"'\\s]*(.+?)[」』"'\\s]*給\\s*(?:我(?:的)?)?(${targetGroup}|[^\\s，,。！!]+)`
+    )
+  );
+  if (p1) {
+    const body = p1[1].trim();
+    if (body && !/^(?:訊息|個訊息|一句話|話|通知)$/.test(body)) {
+      return { to: resolveTarget(p1[2]), text: body };
+    }
   }
 
   return null;
 }
 
 export function parseChineseMemory(input: string): PendingAction['memoryDraft'] | null {
-  const memMatch = input.match(/^(?:請)?(?:幫我|幫我們)?(?:記住|記一下|記錄|筆記|寫下來|存起來)[：:，,\s]*(.+)/);
+  const memMatch = input.match(
+    /^(?:請|麻煩)?(?:幫我|幫我們)?(?:記住|記一下|記下來|記錄|紀錄|筆記|寫下來|存起來|存進記憶庫|加到記憶庫)[：:，,\s]*(.+)/
+  );
   if (!memMatch) return null;
   const content = memMatch[1].trim();
   if (!content) return null;

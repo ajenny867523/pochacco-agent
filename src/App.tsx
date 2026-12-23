@@ -601,17 +601,66 @@ export function App() {
     setReminders((prev) => {
       const next = prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r));
       if (isCoupleSyncConfigured) {
-        pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+        pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next).then(() => {
+          window.PochaccoAndroid?.triggerSyncNow?.();
+        });
       }
       return next;
     });
+  };
+
+  const handleUpdateReminder = (
+    id: string,
+    patch: { title: string; triggerAt: number; target: ReminderTarget }
+  ) => {
+    const cleanTitle = patch.title.trim();
+    if (!cleanTitle) return;
+    setReminders((prev) => {
+      const next = prev.map((r) => {
+        if (r.id !== id) return r;
+        const timeOrTargetChanged = r.triggerAt !== patch.triggerAt || r.target !== patch.target;
+        // Rotate ID when time/target changes or re-activating so native Android AlarmClock
+        // on BOTH phones always schedules and fires the updated reminder!
+        const nextId =
+          timeOrTargetChanged || r.completed ? `rem-${Date.now()}-${Math.random().toString(36).slice(2, 5)}` : r.id;
+        if (timeOrTargetChanged || r.completed) {
+          localNotifiedRemIds.current.delete(r.id);
+          try {
+            localStorage.setItem(
+              'pochacco_local_notified_rems_v1',
+              JSON.stringify(Array.from(localNotifiedRemIds.current).slice(-120))
+            );
+          } catch {
+            // ignore
+          }
+        }
+        return {
+          ...r,
+          id: nextId,
+          title: cleanTitle,
+          triggerAt: patch.triggerAt,
+          target: patch.target,
+          completed: timeOrTargetChanged ? false : r.completed,
+          notified: timeOrTargetChanged ? false : r.notified,
+        };
+      });
+      if (isCoupleSyncConfigured) {
+        pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next).then(() => {
+          window.PochaccoAndroid?.triggerSyncNow?.();
+        });
+      }
+      return next;
+    });
+    setTemporaryMood('happy', 1800);
   };
 
   const handleDeleteReminder = (id: string) => {
     setReminders((prev) => {
       const next = prev.filter((r) => r.id !== id);
       if (isCoupleSyncConfigured) {
-        pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next);
+        pushRemindersToCloud(soul.firebaseDbUrl, soul.coupleRoomCode, next).then(() => {
+          window.PochaccoAndroid?.triggerSyncNow?.();
+        });
       }
       return next;
     });
@@ -764,6 +813,7 @@ export function App() {
           onConfirmAction={handleConfirmAction}
           onCancelAction={handleCancelAction}
           onAddManualReminder={handleAddManualReminder}
+          onUpdateReminder={handleUpdateReminder}
           onToggleReminderDone={handleToggleReminderDone}
           onDeleteReminder={handleDeleteReminder}
           onTestWatchReminder={handleTestWatchReminder}
@@ -982,6 +1032,7 @@ export function App() {
               onConfirmAction={handleConfirmAction}
               onCancelAction={handleCancelAction}
               onAddManualReminder={handleAddManualReminder}
+              onUpdateReminder={handleUpdateReminder}
               onToggleReminderDone={handleToggleReminderDone}
               onDeleteReminder={handleDeleteReminder}
               onTestWatchReminder={handleTestWatchReminder}
@@ -1028,6 +1079,7 @@ export function App() {
               onConfirmAction={handleConfirmAction}
               onCancelAction={handleCancelAction}
               onAddManualReminder={handleAddManualReminder}
+              onUpdateReminder={handleUpdateReminder}
               onToggleReminderDone={handleToggleReminderDone}
               onDeleteReminder={handleDeleteReminder}
               onTestWatchReminder={handleTestWatchReminder}

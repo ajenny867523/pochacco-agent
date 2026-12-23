@@ -1637,12 +1637,68 @@ select {
   font-weight: 700;
 }
 
+.item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .icon-btn-muted {
   border: none;
   background: transparent;
   color: #a69c9f;
   cursor: pointer;
-  padding: 4px;
+  padding: 5px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-btn-muted.edit-rem-btn {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+}
+
+.edit-rem-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.edit-rem-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-deep);
+}
+
+.edit-rem-field input {
+  border: 1.5px solid var(--accent-border);
+  border-radius: 11px;
+  padding: 9px 11px;
+  font-size: 14px;
+  background: #ffffff;
+  color: var(--ink);
+}
+
+.edit-rem-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.edit-rem-actions .btn-cancel {
+  flex: 1;
+}
+
+.edit-rem-actions .btn-confirm {
+  flex: 1.6;
 }
 
 .sub-divider {

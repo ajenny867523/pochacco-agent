@@ -8,6 +8,7 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  Pencil,
   Plus,
   Send,
   Settings,
@@ -51,6 +52,10 @@ interface AgentChatPanelProps {
   onConfirmAction: (messageId: string) => void;
   onCancelAction: (messageId: string) => void;
   onAddManualReminder: (title: string, triggerAt: number, target: ReminderTarget) => void;
+  onUpdateReminder: (
+    id: string,
+    patch: { title: string; triggerAt: number; target: ReminderTarget }
+  ) => void;
   onToggleReminderDone: (id: string) => void;
   onDeleteReminder: (id: string) => void;
   onTestWatchReminder: () => void;
@@ -158,6 +163,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   onConfirmAction,
   onCancelAction,
   onAddManualReminder,
+  onUpdateReminder,
   onToggleReminderDone,
   onDeleteReminder,
   onTestWatchReminder,
@@ -196,6 +202,33 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [remTimestamp, setRemTimestamp] = useState<number>(() => Date.now() + 10 * 60_000);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [remTarget, setRemTarget] = useState<ReminderTarget>(activePerson);
+
+  // Edit existing reminder modal state
+  const [editingRem, setEditingRem] = useState<ReminderItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editTimestamp, setEditTimestamp] = useState<number>(() => Date.now() + 10 * 60_000);
+  const [editTarget, setEditTarget] = useState<ReminderTarget>(activePerson);
+  const [showEditDatePicker, setShowEditDatePicker] = useState(false);
+
+  const openEditReminder = (r: ReminderItem) => {
+    setEditingRem(r);
+    setEditTitle(r.title);
+    setEditTimestamp(r.triggerAt);
+    setEditTarget(r.target);
+    setShowEditDatePicker(false);
+  };
+
+  const handleSaveEditReminder = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRem || !editTitle.trim()) return;
+    onUpdateReminder(editingRem.id, {
+      title: editTitle.trim(),
+      triggerAt: editTimestamp,
+      target: editTarget,
+    });
+    setEditingRem(null);
+    setShowEditDatePicker(false);
+  };
 
   useEffect(() => {
     setRemTarget(activePerson);
@@ -747,14 +780,26 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                       </span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="icon-btn-muted"
-                    onClick={() => onDeleteReminder(r.id)}
-                    aria-label="刪除"
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  <div className="item-actions">
+                    <button
+                      type="button"
+                      className="icon-btn-muted edit-rem-btn"
+                      onClick={() => openEditReminder(r)}
+                      aria-label="修改提醒"
+                      title="修改內容與時間"
+                    >
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn-muted"
+                      onClick={() => onDeleteReminder(r.id)}
+                      aria-label="刪除"
+                      title="刪除"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
                 </div>
               ))
             )}
@@ -775,18 +820,144 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                       <div className="item-title">{r.title}</div>
                       <div className="item-sub">{formatTimeLabel(r.triggerAt)}</div>
                     </div>
-                    <button
-                      type="button"
-                      className="icon-btn-muted"
-                      onClick={() => onDeleteReminder(r.id)}
-                    >
-                      <Trash2 size={15} />
-                    </button>
+                    <div className="item-actions">
+                      <button
+                        type="button"
+                        className="icon-btn-muted edit-rem-btn"
+                        onClick={() => openEditReminder(r)}
+                        aria-label="修改提醒"
+                        title="修改內容與時間"
+                      >
+                        <Pencil size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn-muted"
+                        onClick={() => onDeleteReminder(r.id)}
+                        aria-label="刪除"
+                        title="刪除"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </>
             )}
           </div>
+
+          {editingRem && (
+            <div className="picker-backdrop" onClick={() => setEditingRem(null)}>
+              <div
+                className="picker-sheet edit-reminder-sheet"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="picker-header">
+                  <span>修改提醒內容與時間</span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setEditingRem(null)}
+                    aria-label="關閉"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <form className="edit-rem-body" onSubmit={handleSaveEditReminder}>
+                  <label className="edit-rem-field">
+                    <span>提醒內容</span>
+                    <input
+                      type="text"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      placeholder="輸入提醒內容"
+                      autoFocus
+                    />
+                  </label>
+
+                  <div className="edit-rem-field">
+                    <span>提醒時間</span>
+                    <button
+                      type="button"
+                      className="datetime-trigger-btn"
+                      onClick={() => setShowEditDatePicker(true)}
+                    >
+                      <span className="dt-trigger-caption">點此調整日期與幾點幾分</span>
+                      <strong>{formatFullDateTime(editTimestamp)}</strong>
+                    </button>
+                    <div className="dt-quick-row">
+                      {[
+                        { label: '+10 分', preset: 'rel_10' },
+                        { label: '+1 小時', preset: 'rel_60' },
+                        { label: '今晚 20:00', preset: 'tonight20' },
+                        { label: '明早 08:00', preset: 'tomorrow08' },
+                      ].map((q) => (
+                        <button
+                          key={q.preset}
+                          type="button"
+                          className="dt-chip"
+                          onClick={() => setEditTimestamp(computePresetTimestamp(q.preset))}
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="edit-rem-field">
+                    <span>提醒對象</span>
+                    <CustomSelect
+                      title="選擇提醒對象"
+                      value={editTarget}
+                      options={
+                        activePerson === 'me'
+                          ? [
+                              { value: 'me', label: '👩 給我' },
+                              { value: 'partner', label: `🧑 給${otherPlainName}` },
+                              { value: 'both', label: '給兩個人' },
+                            ]
+                          : [
+                              { value: 'partner', label: '🧑 給我' },
+                              { value: 'me', label: `👩 給${otherPlainName}` },
+                              { value: 'both', label: '給兩個人' },
+                            ]
+                      }
+                      onChange={(v) => setEditTarget(v as ReminderTarget)}
+                    />
+                  </div>
+
+                  <div className="edit-rem-actions">
+                    <button
+                      type="button"
+                      className="btn-cancel"
+                      onClick={() => setEditingRem(null)}
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-confirm"
+                      disabled={!editTitle.trim()}
+                    >
+                      <Check size={15} /> 儲存修改
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {showEditDatePicker && (
+            <DateTimePickerModal
+              timestamp={editTimestamp}
+              onConfirm={(nextTs) => {
+                setEditTimestamp(nextTs);
+                setShowEditDatePicker(false);
+              }}
+              onClose={() => setShowEditDatePicker(false)}
+            />
+          )}
         </div>
       )}
 
